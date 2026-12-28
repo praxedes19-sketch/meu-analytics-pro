@@ -281,12 +281,12 @@ const TRACKER_JS = `/* Meu Analytics Pro — Tag Universal (Auto-Domínio, Zero 
       });
 
       if (navigator.sendBeacon) {
-        var blob = new Blob([payload], { type: "application/json" });
+        var blob = new Blob([payload], { type: "text/plain;charset=UTF-8" });
         navigator.sendBeacon(endpoint, blob);
       } else {
         fetch(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "text/plain;charset=UTF-8" },
           body: payload,
           keepalive: true,
           mode: "cors"
@@ -315,7 +315,8 @@ const TRACKER_JS = `/* Meu Analytics Pro — Tag Universal (Auto-Domínio, Zero 
 async function handleCollect(request, env) {
   let payload;
   try {
-    payload = await request.json();
+    const raw = await request.text();
+    payload = JSON.parse(raw);
   } catch {
     return jsonResponse({ detail: "JSON inválido." }, 400);
   }
@@ -1367,7 +1368,7 @@ export default {
       return new Response(TRACKER_JS, {
         headers: {
           "Content-Type": "application/javascript; charset=utf-8",
-          "Cache-Control": "public, max-age=300",
+          "Cache-Control": "public, max-age=60",
           ...CORS_HEADERS,
         },
       });
