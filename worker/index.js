@@ -274,7 +274,7 @@ const TRACKER_JS = `/* Meu Analytics Pro — Tag Universal (Auto-Domínio, Zero 
     }
 
     var lastPath = "";
-    var heartbeatUrl = endpoint.replace(/\/api\/collect$/, "/api/heartbeat");
+    var heartbeatUrl = endpoint.replace("/api/collect", "/api/heartbeat");
 
     function postBeacon(targetUrl, obj) {
       var data = JSON.stringify(obj);
