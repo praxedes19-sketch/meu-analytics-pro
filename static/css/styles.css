@@ -27,13 +27,19 @@
   padding: 0;
 }
 
-html, body {
-  height: 100%;
+html {
+  min-height: 100%;
+  background: var(--bg);
+}
+
+body {
+  min-height: 100%;
   background: var(--bg);
   color: var(--text);
   font-family: "Inter", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
+  overscroll-behavior-y: none;
 }
 
 /* Brilhos sutis de fundo */
@@ -704,6 +710,7 @@ html, body {
   gap: 10px;
   max-height: 310px;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   padding-right: 4px;
 }
 .rank-list.compact {
@@ -782,6 +789,7 @@ html, body {
   gap: 8px;
   max-height: 310px;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 .feed-item {
