@@ -70,12 +70,17 @@ def _find_browser() -> Optional[str]:
 
 
 def _find_app_window() -> Optional[int]:
-    """Encontra o HWND da janela do Meu Analytics Pro."""
+    """Encontra o HWND da janela do navegador (Chrome/Edge) do Meu Analytics Pro."""
     found: list[int] = []
     EnumWindowsProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
     def callback(hwnd: int, _lparam: int) -> bool:
         if not user32.IsWindowVisible(hwnd):
+            return True
+        cls_buf = ctypes.create_unicode_buffer(128)
+        user32.GetClassNameW(hwnd, cls_buf, 128)
+        # Garante que só captura a janela do app (Chrome/Edge) e nunca uma pasta do Windows Explorer
+        if cls_buf.value != "Chrome_WidgetWin_1":
             return True
         length = user32.GetWindowTextLengthW(hwnd)
         if length <= 0:
