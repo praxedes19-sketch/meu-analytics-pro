@@ -644,17 +644,16 @@ body {
 
 .kpi-main-row {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-  min-height: 48px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
 .kpi-spark {
-  flex: 1;
-  max-width: 150px;
-  height: 46px;
+  width: 100%;
+  max-width: none;
+  height: 64px;
 }
 
 .kpi-spark svg {

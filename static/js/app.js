@@ -461,9 +461,9 @@ function renderKpiSparkline(containerId, rawValues, color, gradId) {
     while (values.length < 4) values.unshift(0);
   }
 
-  const W = 140;
-  const H = 44;
-  const padY = 5;
+  const W = 280;
+  const H = 64;
+  const padY = 7;
   const maxVal = Math.max(...values, 1);
   const stepX = W / (values.length - 1);
 
@@ -485,18 +485,29 @@ function renderKpiSparkline(containerId, rawValues, color, gradId) {
 
   const areaPath = `${linePath} L ${W} ${H} L 0 ${H} Z`;
   const hasActivity = values.some((v) => v > 0);
+  const dotsHtml = hasActivity
+    ? pts
+        .map((p, idx) =>
+          values[idx] > 0
+            ? `<circle cx="${p.x}" cy="${p.y}" r="${idx === pts.length - 1 ? 3.8 : 2.3}" fill="${color}" stroke="#070b14" stroke-width="1.3" />`
+            : ""
+        )
+        .join("")
+    : "";
 
   el.innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="${color}" stop-opacity="${hasActivity ? "0.42" : "0.14"}"/>
+          <stop offset="0%" stop-color="${color}" stop-opacity="${hasActivity ? "0.45" : "0.14"}"/>
           <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
         </linearGradient>
       </defs>
+      <line x1="0" y1="${Math.round(H * 0.25)}" x2="${W}" y2="${Math.round(H * 0.25)}" stroke="rgba(148,163,184,0.09)" stroke-dasharray="3 3" />
+      <line x1="0" y1="${Math.round(H * 0.62)}" x2="${W}" y2="${Math.round(H * 0.62)}" stroke="rgba(148,163,184,0.09)" stroke-dasharray="3 3" />
       <path d="${areaPath}" fill="url(#${gradId})" />
-      <path d="${linePath}" fill="none" stroke="${color}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="${hasActivity ? "1" : "0.4"}" />
-      ${hasActivity ? `<circle cx="${last.x}" cy="${last.y}" r="3.5" fill="${color}" stroke="#070b14" stroke-width="1.5" />` : ""}
+      <path d="${linePath}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="${hasActivity ? "1" : "0.4"}" />
+      ${dotsHtml}
     </svg>
   `;
 }
