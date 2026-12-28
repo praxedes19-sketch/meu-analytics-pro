@@ -125,6 +125,11 @@ async function loadStats() {
 
 // ----------------------------- Renderização --------------------------------
 
+function siteLogoHtml(domain) {
+  const safe = encodeURIComponent(domain || "");
+  return `<img class="site-logo-img" src="https://www.google.com/s2/favicons?domain=${safe}&sz=64" alt="" loading="lazy" onerror="this.style.display='none'" />`;
+}
+
 function renderSidebarSites() {
   const container = document.getElementById("siteList");
   const tabsBar = document.getElementById("domainTabsBar");
@@ -151,9 +156,12 @@ function renderSidebarSites() {
       const active = site.id === state.activeSiteId ? "active" : "";
       return `
         <button class="site-item ${active}" data-site-id="${site.id}">
-          <div style="min-width:0;">
-            <div class="site-item-name">${escapeHtml(site.name)}</div>
-            <div class="site-item-domain">${escapeHtml(site.domain)}</div>
+          <div class="site-item-left">
+            ${siteLogoHtml(site.domain)}
+            <div style="min-width:0;">
+              <div class="site-item-name">${escapeHtml(site.name)}</div>
+              <div class="site-item-domain">${escapeHtml(site.domain)}</div>
+            </div>
           </div>
           <div class="site-item-meta">
             <span class="site-views-pill">${fmt.format(site.total_views)}</span>
@@ -174,7 +182,8 @@ function renderSidebarSites() {
         const active = site.id === state.activeSiteId ? "active" : "";
         return `
           <button class="domain-tab-pill ${active}" data-site-id="${site.id}">
-            <span>🌐 ${escapeHtml(site.domain)}</span>
+            ${siteLogoHtml(site.domain)}
+            <span>${escapeHtml(site.domain)}</span>
             <span class="domain-tab-count">${fmt.format(site.total_views)}</span>
           </button>
         `;

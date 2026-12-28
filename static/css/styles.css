@@ -511,6 +511,20 @@ body {
   background: rgba(255, 255, 255, 0.1);
   color: #e2e8f0;
 }
+.site-logo-img {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.08);
+}
+.site-item-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
 
 /* Barra rápida de teste */
 .quick-bar {
