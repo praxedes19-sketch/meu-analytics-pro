@@ -67,10 +67,10 @@ jobs:
       - name: Publicar Release com Download Direto do APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: Meu Analytics Pro v1.1.0 (Push Nativo)
+          tag_name: v1.2.0
+          name: Meu Analytics Pro v1.2.0 (Firebase Push Instantâneo)
           body: |
-            Aplicativo Android oficial do **Meu Analytics Pro** com **Notificações Push Nativas** (metas, picos, novo domínio, resumo diário às 21h, site parado e nova visita configurável).
+            Aplicativo Android oficial do **Meu Analytics Pro** com **Firebase Cloud Messaging (FCM)** — notificações instantâneas em 1 segundo mesmo com a tela bloqueada!
           files: MeuAnalyticsPro.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

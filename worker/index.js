@@ -443,7 +443,146 @@ async function handleCollect(request, env) {
   });
 }
 
-// ----------------------------- Notificações --------------------------------
+// ----------------------------- Notificações & FCM --------------------------
+
+let _fcmTokenCache = { token: "", expiresAt: 0 };
+
+function base64UrlEncode(input) {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function pemToArrayBuffer(pem) {
+  const clean = pem
+    .replace(/-----BEGIN PRIVATE KEY-----/g, "")
+    .replace(/-----END PRIVATE KEY-----/g, "")
+    .replace(/\\n/g, "")
+    .replace(/\s+/g, "");
+  const binary = atob(clean);
+  const buf = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) buf[i] = binary.charCodeAt(i);
+  return buf.buffer;
+}
+
+async function getFirebaseAccessToken(env) {
+  if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY || !env.FIREBASE_PROJECT_ID) {
+    return null;
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (_fcmTokenCache.token && _fcmTokenCache.expiresAt > nowSec + 60) {
+    return _fcmTokenCache.token;
+  }
+
+  const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claim = base64UrlEncode(
+    JSON.stringify({
+      iss: env.FIREBASE_CLIENT_EMAIL,
+      scope: "https://www.googleapis.com/auth/firebase.messaging",
+      aud: "https://oauth2.googleapis.com/token",
+      iat: nowSec,
+      exp: nowSec + 3600,
+    })
+  );
+  const unsigned = `${header}.${claim}`;
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    pemToArrayBuffer(env.FIREBASE_PRIVATE_KEY),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    new TextEncoder().encode(unsigned)
+  );
+  const jwt = `${unsigned}.${base64UrlEncode(sig)}`;
+
+  const resp = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`,
+  });
+  if (!resp.ok) return null;
+  const data = await resp.json();
+  if (data.access_token) {
+    _fcmTokenCache = {
+      token: data.access_token,
+      expiresAt: nowSec + Number(data.expires_in || 3500),
+    };
+    return data.access_token;
+  }
+  return null;
+}
+
+async function sendFcmPushToAll(env, title, body, notifId) {
+  try {
+    const accessToken = await getFirebaseAccessToken(env);
+    if (!accessToken) return;
+
+    const { results } = await env.DB.prepare("SELECT token FROM fcm_tokens LIMIT 50").all();
+    if (!results || !results.length) return;
+
+    const fcmUrl = `https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`;
+    await Promise.all(
+      results.map(async ({ token }) => {
+        try {
+          const r = await fetch(fcmUrl, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              message: {
+                token,
+                notification: { title, body },
+                data: {
+                  title: String(title || ""),
+                  body: String(body || ""),
+                  notif_id: String(notifId || 0),
+                },
+                android: {
+                  priority: "HIGH",
+                  notification: {
+                    channel_id: "meu_analytics_alerts",
+                    sound: "default",
+                  },
+                },
+              },
+            }),
+          });
+          if (r.status === 404 || r.status === 410) {
+            await env.DB.prepare("DELETE FROM fcm_tokens WHERE token = ?").bind(token).run();
+          }
+        } catch {}
+      })
+    );
+  } catch {}
+}
+
+async function handleRegisterFcmToken(request, env) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ detail: "JSON inválido." }, 400);
+  }
+  const token = String(body.token || "").trim();
+  if (!token || token.length < 20) {
+    return jsonResponse({ detail: "Token FCM inválido." }, 400);
+  }
+  const deviceName = String(body.device_name || "").slice(0, 80);
+  await env.DB.prepare(
+    `INSERT INTO fcm_tokens (token, device_name, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(token) DO UPDATE SET device_name=excluded.device_name, updated_at=excluded.updated_at`
+  )
+    .bind(token, deviceName, utcNowIso())
+    .run();
+  return jsonResponse({ ok: true });
+}
 
 async function getNotificationSettings(env) {
   const row = await env.DB.prepare(
@@ -480,7 +619,9 @@ async function createNotification(env, { siteId = null, type, title, body, nowIs
   )
     .bind(siteId, type, title, body, ts)
     .run();
-  return res.meta.last_row_id;
+  const id = res.meta.last_row_id;
+  await sendFcmPushToAll(env, title, body, id);
+  return id;
 }
 
 async function triggerVisitNotifications(env, ctx) {
@@ -1287,6 +1428,9 @@ export default {
     }
     if (pathname === "/api/notifications/test" && request.method === "POST") {
       return handleTestNotification(env);
+    }
+    if (pathname === "/api/fcm/register" && request.method === "POST") {
+      return handleRegisterFcmToken(request, env);
     }
 
     // 5. API de Sites e Estatísticas

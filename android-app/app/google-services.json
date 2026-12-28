@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "558542726896",
+    "project_id": "app-meu-analytics-pro",
+    "storage_bucket": "app-meu-analytics-pro.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:558542726896:android:29dd695bc36fa7904a8435",
+        "android_client_info": {
+          "package_name": "com.praxedes.meuanalyticspro"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAKlFbMa6hxOLrBoi8PHqrqbXuVJ93ty-M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

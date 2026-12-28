@@ -27,6 +27,7 @@ import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.NetworkType;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
+import com.google.firebase.messaging.FirebaseMessaging;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
@@ -61,6 +62,7 @@ public class MainActivity extends AppCompatActivity {
         NotificationHelper.ensureChannel(this);
         requestNotificationPermissionIfNeeded();
         scheduleBackgroundNotifications();
+        registerFcmDeviceToken();
         checkForAppUpdate();
 
         ViewGroup.LayoutParams matchParent = new ViewGroup.LayoutParams(
@@ -176,6 +178,16 @@ public class MainActivity extends AppCompatActivity {
                 ExistingPeriodicWorkPolicy.KEEP,
                 workRequest
         );
+    }
+
+    private void registerFcmDeviceToken() {
+        try {
+            FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+                if (task.isSuccessful() && task.getResult() != null) {
+                    MyFirebaseMessagingService.registerTokenInCloud(task.getResult());
+                }
+            });
+        } catch (Exception ignored) {}
     }
 
     private void checkForAppUpdate() {
