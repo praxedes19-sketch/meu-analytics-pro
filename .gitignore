@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+.wrangler/
+node_modules/
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+*.log

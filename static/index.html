@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#070b14" />
+  <title>MeuAnalytics Pro — Painel de Tráfego Real</title>
+  <link rel="icon" type="image/png" href="/static/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+
+  <!-- Fontes Premium -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <!-- Chart.js + jsVectorMap (Mapa Mundi Interativo) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/jsvectormap@1.6.0/dist/jsvectormap.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/jsvectormap@1.6.0/dist/jsvectormap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsvectormap@1.6.0/dist/maps/world.js"></script>
+
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="bg-glow bg-glow-1"></div>
+  <div class="bg-glow bg-glow-2"></div>
+
+  <div class="app-shell">
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M3 3v18h18" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M7 14l4-4 3 3 6-7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">MeuAnalytics <span class="badge-pro">PRO</span></div>
+          <div class="brand-sub">Seu Google Analytics Pessoal</div>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-header">
+          <span>MEUS SITES</span>
+          <button class="btn-icon-add" id="btnOpenAddSite" title="Adicionar novo domínio">+</button>
+        </div>
+        <div class="site-list" id="siteList">
+          <!-- Renderizado via JS -->
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button class="btn-ghost-full" id="btnOpenApkInfo">
+          <span>📱</span> Futuro APK &amp; Servidor
+        </button>
+        <button class="btn-ghost-full" id="btnShutdownApp" style="color:#fda4af; border-color: rgba(244,63,94,0.28);">
+          <span>⏻</span> Encerrar Servidor
+        </button>
+        <div class="server-pill">
+          <span class="dot-live"></span>
+          <span id="serverModeLabel">Motor Python Ativo</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CONTEÚDO PRINCIPAL -->
+    <main class="main">
+      <!-- TOPBAR -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn-menu-mobile" id="btnToggleMenu" aria-label="Menu">☰</button>
+          <div>
+            <div class="active-domain-row">
+              <h1 id="headerSiteName">Selecione ou adicione um site</h1>
+              <span class="domain-chip" id="headerSiteDomain" style="display:none;"></span>
+              <span class="live-badge" id="liveBadge" style="display:none;">
+                <span class="dot-live"></span>
+                <strong id="activeNowCount">0</strong> online agora
+              </span>
+            </div>
+            <p class="topbar-subtitle" id="topbarSubtitle">
+              Monitore visitas reais, volume de buscas e países em tempo real.
+            </p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="period-group" id="periodGroup">
+            <button class="period-btn" data-period="24h">24h</button>
+            <button class="period-btn" data-period="7d">7d</button>
+            <button class="period-btn active" data-period="30d">30d</button>
+            <button class="period-btn" data-period="90d">90d</button>
+            <button class="period-btn" data-period="all">Tudo</button>
+          </div>
+
+          <label class="toggle-real" title="Oculta acessos de teste e exibe somente visitas reais">
+            <input type="checkbox" id="toggleOnlyReal" />
+            <span>Só reais</span>
+          </label>
+
+          <button class="btn-secondary" id="btnOpenInstall" style="display:none;">
+            &lt;/&gt; Instalar Tag
+          </button>
+          <button class="btn-primary" id="btnAddSiteTop">+ Novo Site</button>
+        </div>
+      </header>
+
+      <!-- ESTADO VAZIO (QUANDO NÃO HÁ SITES) -->
+      <section class="empty-state" id="emptyState" style="display:none;">
+        <div class="empty-card">
+          <div class="empty-icon">🚀</div>
+          <h2>Cadastre seu primeiro site</h2>
+          <p>
+            Adicione o domínio do seu site e cole uma única linha de código no <code>&lt;head&gt;</code>.
+            A partir daí, cada visitante real aparece automaticamente aqui com país, origem e buscas.
+          </p>
+          <button class="btn-primary btn-lg" id="btnEmptyAdd">+ Adicionar Meu Primeiro Domínio</button>
+        </div>
+      </section>
+
+      <!-- DASHBOARD ATIVO -->
+      <div id="dashboardContent" style="display:none;">
+        <!-- BANNER DE TESTE / AÇÕES RÁPIDAS -->
+        <div class="quick-bar" id="simBanner">
+          <div class="quick-bar-info">
+            <span class="pill-info" id="simStatusPill">Pronto para receber tráfego real</span>
+            <span class="muted" id="simHintText">
+              Quer ver os gráficos e o mapa em ação agora? Gere dados de teste (separados dos dados reais).
+            </span>
+          </div>
+          <div class="quick-bar-actions">
+            <button class="btn-mini" id="btnSendRealPing" title="Dispara 1 visita real agora usando /api/collect">
+              ⚡ Testar 1 Visita Real
+            </button>
+            <button class="btn-mini btn-accent" id="btnSimulate">
+              ✨ Simular Tráfego (Demo)
+            </button>
+            <button class="btn-mini btn-danger" id="btnClearSim" style="display:none;">
+              🗑 Limpar Demo
+            </button>
+          </div>
+        </div>
+
+        <!-- KPI CARDS -->
+        <section class="kpi-grid">
+          <article class="kpi-card">
+            <div class="kpi-top">
+              <span class="kpi-label">Visualizações Totais</span>
+              <span class="kpi-icon kpi-indigo">👁</span>
+            </div>
+            <div class="kpi-value" id="kpiPageviews">0</div>
+            <div class="kpi-foot">
+              <span class="trend-badge" id="trendPageviews">0%</span>
+              <span class="muted">vs período anterior</span>
+            </div>
+          </article>
+
+          <article class="kpi-card">
+            <div class="kpi-top">
+              <span class="kpi-label">Visitantes Únicos</span>
+              <span class="kpi-icon kpi-cyan">👤</span>
+            </div>
+            <div class="kpi-value" id="kpiVisitors">0</div>
+            <div class="kpi-foot">
+              <span class="trend-badge" id="trendVisitors">0%</span>
+              <span class="muted" id="kpiPagesPerSession">0 págs/sessão</span>
+            </div>
+          </article>
+
+          <article class="kpi-card">
+            <div class="kpi-top">
+              <span class="kpi-label">Volume de Buscas</span>
+              <span class="kpi-icon kpi-emerald">🔍</span>
+            </div>
+            <div class="kpi-value" id="kpiSearches">0</div>
+            <div class="kpi-foot">
+              <span class="trend-badge" id="trendSearches">0%</span>
+              <span class="muted" id="kpiSearchShare">0% do tráfego</span>
+            </div>
+          </article>
+
+          <article class="kpi-card">
+            <div class="kpi-top">
+              <span class="kpi-label">Principal País</span>
+              <span class="kpi-icon kpi-amber">🌍</span>
+            </div>
+            <div class="kpi-value kpi-value-country" id="kpiTopCountry">—</div>
+            <div class="kpi-foot">
+              <span class="muted" id="kpiTopCountrySub">Aguardando acessos</span>
+            </div>
+          </article>
+        </section>
+
+        <!-- GRÁFICO PRINCIPAL DE TRÁFEGO -->
+        <section class="card chart-main-card">
+          <div class="card-header">
+            <div>
+              <h3>Evolução do Tráfego &amp; Buscas</h3>
+              <p class="card-sub">Visualizações, visitantes únicos e visitas vindas de buscadores</p>
+            </div>
+            <div class="legend-inline">
+              <span><i class="dot dot-indigo"></i>Visualizações</span>
+              <span><i class="dot dot-cyan"></i>Visitantes</span>
+              <span><i class="dot dot-emerald"></i>Buscas</span>
+            </div>
+          </div>
+          <div class="chart-wrap chart-wrap-lg">
+            <canvas id="trafficChart"></canvas>
+          </div>
+        </section>
+
+        <!-- MAPA MUNDI + PAÍSES -->
+        <section class="grid-2-geo">
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h3>Mapa de Origem por País</h3>
+                <p class="card-sub">Passe o mouse sobre os países para ver o volume de acessos</p>
+              </div>
+            </div>
+            <div id="worldMap" class="world-map-box"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h3>Ranking de Países</h3>
+                <p class="card-sub">De onde vêm seus visitantes</p>
+              </div>
+            </div>
+            <div class="rank-list" id="countriesList"></div>
+          </article>
+        </section>
+
+        <!-- BUSCAS, CANAIS E ORIGENS -->
+        <section class="grid-3">
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h3>Canais de Aquisição</h3>
+                <p class="card-sub">Distribuição por tipo de origem</p>
+              </div>
+            </div>
+            <div class="chart-wrap chart-wrap-sm">
+              <canvas id="channelsChart"></canvas>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h3>Termos Mais Buscados</h3>
+                <p class="card-sub">Consultas capturadas de buscadores e busca interna</p>
+              </div>
+            </div>
+            <div class="rank-list" id="searchTermsList"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h3>Principais Origens</h3>
+                <p class="card-sub">Google, redes sociais, referências e direto</p>
+              </div>
+            </div>
+            <div class="rank-list" id="sourcesList"></div>
+          </article>
+        </section>
+
+        <!-- PÁGINAS + DISPOSITIVOS + TEMPO REAL -->
+        <section class="grid-3">
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h3>Páginas Mais Visitadas</h3>
+                <p class="card-sub">URLs com maior volume de acesso</p>
+              </div>
+            </div>
+            <div class="rank-list" id="pagesList"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h3>Dispositivos &amp; Navegadores</h3>
+                <p class="card-sub">Mobile vs Desktop e browsers</p>
+              </div>
+            </div>
+            <div class="sub-block-title">Dispositivos</div>
+            <div class="rank-list compact" id="devicesList"></div>
+            <div class="sub-block-title" style="margin-top:16px;">Navegadores</div>
+            <div class="rank-list compact" id="browsersList"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h3>Acessos Recentes</h3>
+                <p class="card-sub">Atualização automática a cada 10s</p>
+              </div>
+              <span class="dot-live"></span>
+            </div>
+            <div class="feed-list" id="recentFeed"></div>
+          </article>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL: ADICIONAR SITE -->
+  <div class="modal-backdrop" id="modalAddSite">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Adicionar Novo Site</h3>
+        <button class="modal-close" data-close="modalAddSite">✕</button>
+      </div>
+      <form id="formAddSite">
+        <div class="form-group">
+          <label for="inputSiteName">Nome do Projeto / Site</label>
+          <input type="text" id="inputSiteName" placeholder="Ex: Minha Loja Virtual" required />
+        </div>
+        <div class="form-group">
+          <label for="inputSiteDomain">Domínio</label>
+          <input type="text" id="inputSiteDomain" placeholder="Ex: minhaloja.com.br" required />
+          <small class="form-hint">Digite apenas o domínio (sem https:// ou barra no final).</small>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" data-close="modalAddSite">Cancelar</button>
+          <button type="submit" class="btn-primary">Cadastrar Domínio</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: INSTALAR TAG NO SITE -->
+  <div class="modal-backdrop" id="modalInstall">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>Instalar Rastreamento Real</h3>
+        <button class="modal-close" data-close="modalInstall">✕</button>
+      </div>
+      <p class="modal-desc">
+        Cole esta única linha dentro da tag <code>&lt;head&gt;</code> do seu site
+        (<strong id="installDomainLabel"></strong>). Ela pesa menos de 2 KB, não usa cookies e funciona em HTML, WordPress, React ou Next.js.
+      </p>
+
+      <div class="code-box">
+        <pre><code id="installSnippetCode"></code></pre>
+        <button class="btn-copy" id="btnCopySnippet">Copiar Código</button>
+      </div>
+
+      <div class="info-callout">
+        <strong>✨ Tag Universal com Detecção Automática de Domínio:</strong>
+        <p id="installCalloutText">
+          Esta única linha funciona para <strong>todos os seus sites</strong> (como <code>radio80s90s.com</code>, <code>technoradio24.com</code> e qualquer domínio novo). Assim que o site receber a primeira visita, o domínio aparece automaticamente na barra lateral — sem precisar cadastrar nem trocar o código!
+        </p>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn-danger-outline" id="btnDeleteCurrentSite">Excluir este site</button>
+        <button type="button" class="btn-primary" data-close="modalInstall">Entendi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: FUTURO APK & SERVIDOR -->
+  <div class="modal-backdrop" id="modalApkInfo">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>📱 Preparado para Virar APK Android</h3>
+        <button class="modal-close" data-close="modalApkInfo">✕</button>
+      </div>
+      <p class="modal-desc">
+        O <strong>MeuAnalytics Pro</strong> já foi construído com arquitetura <strong>API-First + PWA Responsivo</strong>, pronto para o seu próximo passo no celular:
+      </p>
+      <ul class="apk-steps">
+        <li>
+          <strong>1. Backend Centralizado em Python (FastAPI):</strong>
+          Todos os dados ficam na API JSON (<code>/api/sites</code> e <code>/api/sites/{id}/stats</code>). O computador e o celular leem exatamente os mesmos números em tempo real.
+        </li>
+        <li>
+          <strong>2. Layout Mobile + Manifest PWA já incluídos:</strong>
+          A interface já se adapta automaticamente a telas de smartphone e possui <code>manifest.json</code> para modo aplicativo em tela cheia.
+        </li>
+        <li>
+          <strong>3. Como gerar o APK futuramente:</strong>
+          Quando hospedar o backend online (HTTPS), podemos empacotar esta interface em um <strong>APK Android nativo</strong> em minutos usando <strong>Capacitor</strong> ou <strong>TWA (Bubblewrap)</strong> — ou conectar um app Flutter/Kivy diretamente à mesma API Python.
+        </li>
+      </ul>
+      <div class="modal-footer">
+        <button type="button" class="btn-primary" data-close="modalApkInfo">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div class="toast" id="toast"></div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

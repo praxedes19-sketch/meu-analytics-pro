@@ -1,0 +1,994 @@
+/**
+ * Meu Analytics Pro — Cloudflare Worker + D1 SQLite (24/7, HTTPS, Auto-Domínio)
+ *
+ * Recursos:
+ * - 1 única tag universal (/tracker.js) para todos os seus sites
+ * - Auto-cadastro automático de qualquer domínio novo ao receber a 1ª visita
+ * - Geolocalização nativa na borda da Cloudflare (request.cf.country & city)
+ * - API 100% compatível com o dashboard web premium e futuro APK Android
+ */
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+
+const COUNTRY_NAMES_PT = {
+  BR: "Brasil", US: "Estados Unidos", PT: "Portugal", AR: "Argentina",
+  ES: "Espanha", MX: "México", CO: "Colômbia", CL: "Chile", PE: "Peru",
+  UY: "Uruguai", PY: "Paraguai", DE: "Alemanha", FR: "França",
+  GB: "Reino Unido", IT: "Itália", CA: "Canadá", JP: "Japão",
+  AO: "Angola", MZ: "Moçambique", CH: "Suíça", NL: "Países Baixos",
+  IN: "Índia", AU: "Austrália", IE: "Irlanda", BE: "Bélgica",
+  AT: "Áustria", PL: "Polônia", SE: "Suécia", NO: "Noruega",
+  DK: "Dinamarca", FI: "Finlândia", RU: "Rússia", UA: "Ucrânia",
+  TR: "Turquia", ZA: "África do Sul", KR: "Coreia do Sul", CN: "China",
+  RO: "Romênia", CZ: "República Tcheca", GR: "Grécia", HU: "Hungria",
+  UN: "Desconhecido",
+};
+
+const SEARCH_ENGINES = [
+  ["google.", "Google"],
+  ["bing.com", "Bing"],
+  ["duckduckgo.com", "DuckDuckGo"],
+  ["yahoo.", "Yahoo"],
+  ["yandex.", "Yandex"],
+  ["ecosia.org", "Ecosia"],
+  ["brave.com", "Brave Search"],
+  ["baidu.com", "Baidu"],
+];
+
+const SOCIAL_NETWORKS = [
+  ["instagram.com", "Instagram"],
+  ["facebook.com", "Facebook"],
+  ["t.co", "X (Twitter)"],
+  ["twitter.com", "X (Twitter)"],
+  ["x.com", "X (Twitter)"],
+  ["youtube.com", "YouTube"],
+  ["youtu.be", "YouTube"],
+  ["tiktok.com", "TikTok"],
+  ["linkedin.com", "LinkedIn"],
+  ["pinterest.", "Pinterest"],
+  ["reddit.com", "Reddit"],
+  ["whatsapp.com", "WhatsApp"],
+  ["t.me", "Telegram"],
+];
+
+const SEARCH_QUERY_PARAMS = ["q", "s", "search", "query", "keyword", "term", "p", "busca"];
+
+// ----------------------------- Utilitários ---------------------------------
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...CORS_HEADERS,
+    },
+  });
+}
+
+function utcNowIso(date = new Date()) {
+  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function normalizeDomain(raw) {
+  if (!raw) return "";
+  let d = String(raw).trim().toLowerCase();
+  d = d.replace(/^https?:\/\//, "");
+  d = d.split("/")[0].split("?")[0].split("#")[0].split(":")[0].trim();
+  if (d.startsWith("www.")) d = d.slice(4);
+  return d;
+}
+
+function prettifyDomainName(domain) {
+  const base = domain.split(".")[0] || domain;
+  return base
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .slice(0, 80);
+}
+
+function generateSiteKey() {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return (
+    "ma_" +
+    Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+function countryCodeToFlag(code) {
+  const c = (code || "").toUpperCase();
+  if (c.length !== 2 || !/^[A-Z]{2}$/.test(c)) return "🌐";
+  return (
+    String.fromCodePoint(c.charCodeAt(0) + 127397) +
+    String.fromCodePoint(c.charCodeAt(1) + 127397)
+  );
+}
+
+function getCountryName(code) {
+  const c = (code || "UN").toUpperCase();
+  if (COUNTRY_NAMES_PT[c]) return COUNTRY_NAMES_PT[c];
+  try {
+    const dn = new Intl.DisplayNames(["pt-BR"], { type: "region" });
+    return dn.of(c) || c;
+  } catch {
+    return c === "UN" ? "Desconhecido" : c;
+  }
+}
+
+async function computeVisitorHash(ip, ua, siteKey) {
+  const daySalt = new Date().toISOString().slice(0, 10);
+  const raw = `${ip}|${ua}|${siteKey}|${daySalt}`;
+  const data = new TextEncoder().encode(raw);
+  const hashBuf = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 24);
+}
+
+function extractPath(urlOrPath) {
+  if (!urlOrPath) return "/";
+  try {
+    const u = new URL(urlOrPath, "https://placeholder.local");
+    const p = u.pathname || "/";
+    return (p.startsWith("/") ? p : "/" + p).slice(0, 250);
+  } catch {
+    return "/";
+  }
+}
+
+function parseUserAgent(ua) {
+  const s = (ua || "").toLowerCase();
+  let device = "Desktop";
+  if (/ipad|tablet|playbook|silk/.test(s)) device = "Tablet";
+  else if (/mobile|iphone|android|windows phone/.test(s)) device = "Mobile";
+
+  let browser = "Outro";
+  if (s.includes("edg/") || s.includes("edge/")) browser = "Edge";
+  else if (s.includes("opr/") || s.includes("opera")) browser = "Opera";
+  else if (s.includes("firefox/") || s.includes("fxios")) browser = "Firefox";
+  else if (s.includes("chrome/") || s.includes("crios")) browser = "Chrome";
+  else if (s.includes("safari/")) browser = "Safari";
+
+  let os = "Outro";
+  if (s.includes("windows")) os = "Windows";
+  else if (s.includes("android")) os = "Android";
+  else if (/iphone|ipad|ios/.test(s)) os = "iOS";
+  else if (s.includes("mac os") || s.includes("macintosh")) os = "macOS";
+  else if (s.includes("linux")) os = "Linux";
+
+  return { device, browser, os };
+}
+
+function parseSourceAndSearch(pageUrl, referrer, siteDomain) {
+  let searchQuery = "";
+  let utmSource = "";
+
+  if (pageUrl) {
+    try {
+      const u = new URL(pageUrl, "https://placeholder.local");
+      for (const key of SEARCH_QUERY_PARAMS) {
+        const val = (u.searchParams.get(key) || "").trim();
+        if (val) {
+          searchQuery = val.slice(0, 120);
+          break;
+        }
+      }
+      utmSource = (u.searchParams.get("utm_source") || "").trim().slice(0, 60);
+    } catch {}
+  }
+
+  const refClean = (referrer || "").trim();
+  if (refClean) {
+    try {
+      const ru = new URL(refClean);
+      let refHost = (ru.hostname || "").toLowerCase();
+      if (refHost.startsWith("www.")) refHost = refHost.slice(4);
+
+      if (!searchQuery && ru.search) {
+        for (const key of SEARCH_QUERY_PARAMS) {
+          const val = (ru.searchParams.get(key) || "").trim();
+          if (val) {
+            searchQuery = val.slice(0, 120);
+            break;
+          }
+        }
+      }
+
+      if (refHost && refHost !== siteDomain && !refHost.endsWith("." + siteDomain)) {
+        for (const [pattern, name] of SEARCH_ENGINES) {
+          if (refHost.includes(pattern)) {
+            return { source: name, category: "search", searchQuery };
+          }
+        }
+        for (const [pattern, name] of SOCIAL_NETWORKS) {
+          if (refHost.includes(pattern)) {
+            return { source: name, category: "social", searchQuery };
+          }
+        }
+        return { source: refHost, category: "referral", searchQuery };
+      }
+    } catch {}
+  }
+
+  if (utmSource) {
+    const low = utmSource.toLowerCase();
+    const cap = utmSource.charAt(0).toUpperCase() + utmSource.slice(1);
+    if (["google", "bing", "seo", "organic"].includes(low)) {
+      return { source: cap, category: "search", searchQuery };
+    }
+    if (["instagram", "facebook", "tiktok", "youtube", "whatsapp", "twitter"].includes(low)) {
+      return { source: cap, category: "social", searchQuery };
+    }
+    return { source: cap, category: "campaign", searchQuery };
+  }
+
+  return { source: "Direto", category: "direct", searchQuery };
+}
+
+function pctChange(current, previous) {
+  if (previous <= 0) return current > 0 ? 100.0 : 0.0;
+  return Math.round(((current - previous) / previous) * 1000) / 10;
+}
+
+// ----------------------------- Tracker Universal ---------------------------
+
+const TRACKER_JS = `/* Meu Analytics Pro — Tag Universal (Auto-Domínio, Zero Cookies, SPA-Ready) */
+(function () {
+  try {
+    var script = document.currentScript;
+    if (!script) return;
+    var siteKey = script.getAttribute("data-site-key") || "";
+    var domain = script.getAttribute("data-domain") || window.location.hostname;
+    var endpoint = script.getAttribute("data-endpoint");
+    if (!endpoint) {
+      var srcUrl = new URL(script.src);
+      endpoint = srcUrl.origin + "/api/collect";
+    }
+
+    var sessionKey = "__ma_sid_" + (siteKey || domain);
+    var sessionId = "";
+    try {
+      sessionId = sessionStorage.getItem(sessionKey) || "";
+      if (!sessionId) {
+        sessionId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        sessionStorage.setItem(sessionKey, sessionId);
+      }
+    } catch (e) {
+      sessionId = "anon_" + Date.now().toString(36);
+    }
+
+    var lastPath = "";
+    function sendHit(customUrl) {
+      var url = customUrl || window.location.href;
+      if (url === lastPath) return;
+      lastPath = url;
+
+      var payload = JSON.stringify({
+        site_key: siteKey,
+        domain: domain,
+        url: url,
+        title: document.title || "",
+        referrer: document.referrer || "",
+        session_id: sessionId,
+        screen_width: window.innerWidth || 0
+      });
+
+      if (navigator.sendBeacon) {
+        var blob = new Blob([payload], { type: "application/json" });
+        navigator.sendBeacon(endpoint, blob);
+      } else {
+        fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload,
+          keepalive: true,
+          mode: "cors"
+        }).catch(function () {});
+      }
+    }
+
+    sendHit();
+
+    var origPush = history.pushState;
+    if (origPush) {
+      history.pushState = function () {
+        origPush.apply(this, arguments);
+        setTimeout(function () { sendHit(); }, 50);
+      };
+      window.addEventListener("popstate", function () {
+        setTimeout(function () { sendHit(); }, 50);
+      });
+    }
+  } catch (err) {}
+})();
+`;
+
+// ----------------------------- Handlers API --------------------------------
+
+async function handleCollect(request, env) {
+  let payload;
+  try {
+    payload = await request.json();
+  } catch {
+    return jsonResponse({ detail: "JSON inválido." }, 400);
+  }
+
+  let site = null;
+  const siteKey = (payload.site_key || "").trim();
+
+  if (siteKey) {
+    site = await env.DB.prepare("SELECT * FROM sites WHERE site_key = ?")
+      .bind(siteKey)
+      .first();
+  }
+
+  // Detecção automática de domínio (payload.domain -> Origin -> Referer)
+  let domain = normalizeDomain(payload.domain);
+  if (!domain) {
+    const originHdr = request.headers.get("origin") || request.headers.get("referer") || "";
+    domain = normalizeDomain(originHdr);
+  }
+
+  if (!site && domain) {
+    site = await env.DB.prepare("SELECT * FROM sites WHERE domain = ?")
+      .bind(domain)
+      .first();
+
+    // Auto-cadastro automático! Qualquer domínio novo aparece sozinho no painel
+    if (!site && (domain.includes(".") || domain === "localhost")) {
+      const newKey = generateSiteKey();
+      const nowIso = utcNowIso();
+      const autoName = prettifyDomainName(domain);
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO sites (name, domain, site_key, created_at) VALUES (?, ?, ?, ?)"
+      )
+        .bind(autoName, domain, newKey, nowIso)
+        .run();
+
+      site = await env.DB.prepare("SELECT * FROM sites WHERE domain = ?")
+        .bind(domain)
+        .first();
+    }
+  }
+
+  if (!site) {
+    return jsonResponse(
+      { detail: "Não foi possível identificar o domínio do site." },
+      400
+    );
+  }
+
+  const clientIp =
+    request.headers.get("cf-connecting-ip") ||
+    request.headers.get("x-real-ip") ||
+    (request.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
+    "0.0.0.0";
+
+  const ua = request.headers.get("user-agent") || "";
+  const { device, browser, os } = parseUserAgent(ua);
+  const { source, category, searchQuery: parsedQuery } = parseSourceAndSearch(
+    payload.url || "/",
+    payload.referrer || "",
+    site.domain
+  );
+  const searchQuery = String(payload.search_query || parsedQuery || "").trim().slice(0, 120);
+
+  // Geolocalização nativa Cloudflare Edge (100% grátis e instantânea!)
+  const cf = request.cf || {};
+  const countryCode = String(cf.country || "UN").toUpperCase();
+  const countryName = getCountryName(countryCode);
+  const city = String(cf.city || "").slice(0, 80);
+
+  const visitorHash = await computeVisitorHash(clientIp, ua, site.site_key);
+  const sessionId = String(payload.session_id || visitorHash).slice(0, 48);
+  const path = extractPath(payload.url || "/");
+  const nowIso = utcNowIso();
+
+  await env.DB.prepare(
+    `INSERT INTO pageviews (
+      site_id, visitor_hash, session_id, path, title, referrer,
+      source, source_category, search_query, country_code, country_name,
+      city, device_type, browser, os, screen_width, is_simulated, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+  )
+    .bind(
+      site.id,
+      visitorHash,
+      sessionId,
+      path,
+      String(payload.title || "").slice(0, 180),
+      String(payload.referrer || "").slice(0, 300),
+      source,
+      category,
+      searchQuery,
+      countryCode,
+      countryName,
+      city,
+      device,
+      browser,
+      os,
+      Math.max(0, parseInt(payload.screen_width || 0, 10) || 0),
+      nowIso
+    )
+    .run();
+
+  return jsonResponse({
+    ok: true,
+    domain: site.domain,
+    country: countryCode,
+    recorded_at: nowIso,
+  });
+}
+
+async function handleListSites(env) {
+  const now = Date.now();
+  const fiveMinAgo = utcNowIso(new Date(now - 5 * 60 * 1000));
+  const dayAgo = utcNowIso(new Date(now - 24 * 60 * 60 * 1000));
+
+  const { results } = await env.DB.prepare(
+    `SELECT
+      s.id, s.name, s.domain, s.site_key, s.created_at,
+      (SELECT COUNT(*) FROM pageviews p WHERE p.site_id = s.id) AS total_views,
+      (SELECT COUNT(*) FROM pageviews p WHERE p.site_id = s.id AND p.created_at >= ?) AS views_24h,
+      (SELECT COUNT(DISTINCT p.visitor_hash) FROM pageviews p WHERE p.site_id = s.id AND p.created_at >= ?) AS active_now
+    FROM sites s
+    ORDER BY total_views DESC, s.created_at DESC`
+  )
+    .bind(dayAgo, fiveMinAgo)
+    .all();
+
+  return jsonResponse(results || []);
+}
+
+async function handleCreateSite(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ detail: "JSON inválido." }, 400);
+  }
+
+  const name = String(body.name || "").trim().slice(0, 80);
+  const domain = normalizeDomain(body.domain);
+  if (!name) return jsonResponse({ detail: "Informe o nome do site." }, 400);
+  if (!domain || (!domain.includes(".") && domain !== "localhost")) {
+    return jsonResponse({ detail: "Informe um domínio válido (ex: meusite.com.br)." }, 400);
+  }
+
+  const siteKey = generateSiteKey();
+  const nowIso = utcNowIso();
+
+  try {
+    const res = await env.DB.prepare(
+      "INSERT INTO sites (name, domain, site_key, created_at) VALUES (?, ?, ?, ?)"
+    )
+      .bind(name, domain, siteKey, nowIso)
+      .run();
+
+    return jsonResponse(
+      {
+        id: res.meta.last_row_id,
+        name,
+        domain,
+        site_key: siteKey,
+        created_at: nowIso,
+        total_views: 0,
+        views_24h: 0,
+        active_now: 0,
+      },
+      201
+    );
+  } catch (err) {
+    if (String(err).toUpperCase().includes("UNIQUE")) {
+      return jsonResponse({ detail: `O domínio '${domain}' já está cadastrado.` }, 409);
+    }
+    throw err;
+  }
+}
+
+async function handleDeleteSite(siteId, env) {
+  const res = await env.DB.prepare("DELETE FROM sites WHERE id = ?").bind(siteId).run();
+  if (!res.meta.changes) {
+    return jsonResponse({ detail: "Site não encontrado." }, 404);
+  }
+  return jsonResponse({ ok: true });
+}
+
+async function handleSiteStats(siteId, url, env) {
+  const period = url.searchParams.get("period") || "30d";
+  const includeSimParam = url.searchParams.get("include_simulated");
+  const includeSimulated = includeSimParam !== "false";
+
+  const site = await env.DB.prepare("SELECT * FROM sites WHERE id = ?")
+    .bind(siteId)
+    .first();
+  if (!site) return jsonResponse({ detail: "Site não encontrado." }, 404);
+
+  const nowMs = Date.now();
+  const periodMsMap = {
+    "24h": 24 * 60 * 60 * 1000,
+    "7d": 7 * 24 * 60 * 60 * 1000,
+    "30d": 30 * 24 * 60 * 60 * 1000,
+    "90d": 90 * 24 * 60 * 60 * 1000,
+  };
+  const deltaMs = periodMsMap[period] || null;
+  const simClause = includeSimulated ? "" : "AND is_simulated = 0";
+
+  let timeFilter = "";
+  let params = [siteId];
+  let startIso = null;
+  let prevStartIso = null;
+
+  if (deltaMs) {
+    startIso = utcNowIso(new Date(nowMs - deltaMs));
+    prevStartIso = utcNowIso(new Date(nowMs - deltaMs * 2));
+    timeFilter = "AND created_at >= ?";
+    params = [siteId, startIso];
+  }
+
+  const fiveMinAgo = utcNowIso(new Date(nowMs - 5 * 60 * 1000));
+  const bucketExpr = period === "24h" ? "substr(created_at, 1, 13)" : "substr(created_at, 1, 10)";
+
+  // Executa todas as consultas em paralelo no D1 para resposta ultra-rápida
+  const [
+    kpiRow,
+    prevRow,
+    activeRow,
+    tsRes,
+    countryRes,
+    sourceRes,
+    catRes,
+    queryRes,
+    pageRes,
+    deviceRes,
+    browserRes,
+    recentRes,
+  ] = await Promise.all([
+    env.DB.prepare(
+      `SELECT
+        COUNT(*) AS pageviews,
+        COUNT(DISTINCT visitor_hash) AS unique_visitors,
+        COUNT(DISTINCT session_id) AS sessions,
+        SUM(CASE WHEN source_category = 'search' THEN 1 ELSE 0 END) AS search_visits,
+        SUM(CASE WHEN is_simulated = 1 THEN 1 ELSE 0 END) AS simulated_count
+      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}`
+    ).bind(...params).first(),
+
+    deltaMs
+      ? env.DB.prepare(
+          `SELECT
+            COUNT(*) AS pageviews,
+            COUNT(DISTINCT visitor_hash) AS unique_visitors,
+            SUM(CASE WHEN source_category = 'search' THEN 1 ELSE 0 END) AS search_visits
+          FROM pageviews
+          WHERE site_id = ? AND created_at >= ? AND created_at < ? ${simClause}`
+        ).bind(siteId, prevStartIso, startIso).first()
+      : Promise.resolve(null),
+
+    env.DB.prepare(
+      `SELECT COUNT(DISTINCT visitor_hash) AS active_now
+      FROM pageviews WHERE site_id = ? AND created_at >= ? ${simClause}`
+    ).bind(siteId, fiveMinAgo).first(),
+
+    env.DB.prepare(
+      `SELECT
+        ${bucketExpr} AS bucket,
+        COUNT(*) AS pageviews,
+        COUNT(DISTINCT visitor_hash) AS visitors,
+        SUM(CASE WHEN source_category = 'search' THEN 1 ELSE 0 END) AS searches
+      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      GROUP BY bucket ORDER BY bucket ASC`
+    ).bind(...params).all(),
+
+    env.DB.prepare(
+      `SELECT country_code, country_name, COUNT(*) AS views, COUNT(DISTINCT visitor_hash) AS visitors
+      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      GROUP BY country_code, country_name ORDER BY views DESC LIMIT 25`
+    ).bind(...params).all(),
+
+    env.DB.prepare(
+      `SELECT source, source_category, COUNT(*) AS views, COUNT(DISTINCT visitor_hash) AS visitors
+      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      GROUP BY source, source_category ORDER BY views DESC LIMIT 12`
+    ).bind(...params).all(),
+
+    env.DB.prepare(
+      `SELECT source_category, COUNT(*) AS views
+      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      GROUP BY source_category ORDER BY views DESC`
+    ).bind(...params).all(),
+
+    env.DB.prepare(
+      `SELECT search_query, COUNT(*) AS count, source
+      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause} AND search_query != ''
+      GROUP BY search_query ORDER BY count DESC LIMIT 15`
+    ).bind(...params).all(),
+
+    env.DB.prepare(
+      `SELECT path, MAX(title) AS title, COUNT(*) AS views, COUNT(DISTINCT visitor_hash) AS visitors
+      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      GROUP BY path ORDER BY views DESC LIMIT 15`
+    ).bind(...params).all(),
+
+    env.DB.prepare(
+      `SELECT device_type, COUNT(*) AS views
+      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      GROUP BY device_type ORDER BY views DESC`
+    ).bind(...params).all(),
+
+    env.DB.prepare(
+      `SELECT browser, COUNT(*) AS views
+      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      GROUP BY browser ORDER BY views DESC LIMIT 6`
+    ).bind(...params).all(),
+
+    env.DB.prepare(
+      `SELECT path, source, source_category, search_query, country_code, country_name,
+        city, device_type, browser, is_simulated, created_at
+      FROM pageviews WHERE site_id = ? ${simClause}
+      ORDER BY created_at DESC LIMIT 20`
+    ).bind(siteId).all(),
+  ]);
+
+  const pageviews = Number(kpiRow?.pageviews || 0);
+  const uniqueVisitors = Number(kpiRow?.unique_visitors || 0);
+  const sessions = Number(kpiRow?.sessions || 0);
+  const searchVisits = Number(kpiRow?.search_visits || 0);
+  const simulatedCount = Number(kpiRow?.simulated_count || 0);
+  const pagesPerSession = sessions > 0 ? Math.round((pageviews / sessions) * 100) / 100 : 0;
+  const searchShare = pageviews > 0 ? Math.round((searchVisits / pageviews) * 1000) / 10 : 0;
+
+  // Monta série temporal completa sem buracos
+  const tsMap = new Map((tsRes.results || []).map((r) => [r.bucket, r]));
+  const timeseries = [];
+  if (period === "24h") {
+    for (let h = 23; h >= 0; h--) {
+      const dt = new Date(nowMs - h * 3600 * 1000);
+      const key = dt.toISOString().slice(0, 13);
+      const r = tsMap.get(key);
+      timeseries.push({
+        label: dt.toISOString().slice(11, 13) + "h",
+        bucket: key,
+        pageviews: Number(r?.pageviews || 0),
+        visitors: Number(r?.visitors || 0),
+        searches: Number(r?.searches || 0),
+      });
+    }
+  } else if (deltaMs) {
+    const days = Math.round(deltaMs / 86400000);
+    for (let d = days - 1; d >= 0; d--) {
+      const dt = new Date(nowMs - d * 86400000);
+      const key = dt.toISOString().slice(0, 10);
+      const r = tsMap.get(key);
+      timeseries.push({
+        label: `${key.slice(8, 10)}/${key.slice(5, 7)}`,
+        bucket: key,
+        pageviews: Number(r?.pageviews || 0),
+        visitors: Number(r?.visitors || 0),
+        searches: Number(r?.searches || 0),
+      });
+    }
+  } else {
+    for (const r of tsRes.results || []) {
+      timeseries.push({
+        label: `${r.bucket.slice(8, 10)}/${r.bucket.slice(5, 7)}`,
+        bucket: r.bucket,
+        pageviews: Number(r.pageviews || 0),
+        visitors: Number(r.visitors || 0),
+        searches: Number(r.searches || 0),
+      });
+    }
+  }
+
+  const pct = (v) => (pageviews > 0 ? Math.round((Number(v) / pageviews) * 1000) / 10 : 0);
+
+  const countries = (countryRes.results || []).map((r) => ({
+    code: r.country_code,
+    name: r.country_name,
+    flag: countryCodeToFlag(r.country_code),
+    views: Number(r.views),
+    visitors: Number(r.visitors),
+    percent: pct(r.views),
+  }));
+
+  const catLabels = {
+    search: "Buscas Orgânicas",
+    direct: "Acesso Direto",
+    social: "Redes Sociais",
+    referral: "Referências",
+    campaign: "Campanhas (UTM)",
+  };
+
+  return jsonResponse({
+    site,
+    period,
+    include_simulated: includeSimulated,
+    kpis: {
+      pageviews,
+      unique_visitors: uniqueVisitors,
+      sessions,
+      pages_per_session: pagesPerSession,
+      active_now: Number(activeRow?.active_now || 0),
+      search_visits: searchVisits,
+      search_share: searchShare,
+      top_country: countries[0] || null,
+      simulated_count: simulatedCount,
+      growth: {
+        pageviews: prevRow ? pctChange(pageviews, Number(prevRow.pageviews || 0)) : null,
+        visitors: prevRow ? pctChange(uniqueVisitors, Number(prevRow.unique_visitors || 0)) : null,
+        searches: prevRow ? pctChange(searchVisits, Number(prevRow.search_visits || 0)) : null,
+      },
+    },
+    timeseries,
+    countries,
+    sources: (sourceRes.results || []).map((r) => ({
+      source: r.source,
+      category: r.source_category,
+      views: Number(r.views),
+      visitors: Number(r.visitors),
+      percent: pct(r.views),
+    })),
+    categories: (catRes.results || []).map((r) => ({
+      key: r.source_category,
+      label: catLabels[r.source_category] || r.source_category,
+      views: Number(r.views),
+      percent: pct(r.views),
+    })),
+    search_terms: (queryRes.results || []).map((r) => ({
+      term: r.search_query,
+      count: Number(r.count),
+      source: r.source,
+    })),
+    pages: (pageRes.results || []).map((r) => ({
+      path: r.path,
+      title: r.title || r.path,
+      views: Number(r.views),
+      visitors: Number(r.visitors),
+      percent: pct(r.views),
+    })),
+    devices: (deviceRes.results || []).map((r) => ({
+      name: r.device_type,
+      views: Number(r.views),
+      percent: pct(r.views),
+    })),
+    browsers: (browserRes.results || []).map((r) => ({
+      name: r.browser,
+      views: Number(r.views),
+      percent: pct(r.views),
+    })),
+    recent: (recentRes.results || []).map((r) => ({
+      path: r.path,
+      source: r.source,
+      category: r.source_category,
+      search_query: r.search_query,
+      country_code: r.country_code,
+      country_name: r.country_name,
+      flag: countryCodeToFlag(r.country_code),
+      city: r.city,
+      device: r.device_type,
+      browser: r.browser,
+      is_simulated: Boolean(r.is_simulated),
+      created_at: r.created_at,
+    })),
+  });
+}
+
+async function handleSimulate(siteId, request, env) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {}
+
+  const count = Math.min(300, Math.max(10, parseInt(body.count || 180, 10)));
+  const days = Math.min(90, Math.max(1, parseInt(body.days || 30, 10)));
+
+  const site = await env.DB.prepare("SELECT id FROM sites WHERE id = ?").bind(siteId).first();
+  if (!site) return jsonResponse({ detail: "Site não encontrado." }, 404);
+
+  const weightedCountries = [
+    ["DE", "Alemanha", "Berlim", 30],
+    ["BR", "Brasil", "São Paulo", 26],
+    ["US", "Estados Unidos", "Miami", 14],
+    ["PT", "Portugal", "Lisboa", 10],
+    ["GB", "Reino Unido", "Londres", 6],
+    ["FR", "França", "Paris", 5],
+    ["ES", "Espanha", "Madri", 5],
+    ["NL", "Países Baixos", "Amsterdã", 4],
+  ];
+  const weightedSources = [
+    ["Google", "search", 44],
+    ["Direto", "direct", 24],
+    ["Instagram", "social", 10],
+    ["YouTube", "social", 8],
+    ["Bing", "search", 6],
+    ["DuckDuckGo", "search", 4],
+    ["parceiro.com", "referral", 4],
+  ];
+  const samplePages = [
+    ["/", "Página Inicial", 34],
+    ["/radio-online", "Rádio Ao Vivo", 22],
+    ["/top-80s", "Top Anos 80", 16],
+    ["/top-90s", "Top Anos 90", 12],
+    ["/programacao", "Programação", 9],
+    ["/contato", "Contato", 7],
+  ];
+  const sampleQueries = [
+    "radio 80s online", "techno radio 24h", "flashback anos 80",
+    "radio ao vivo gratis", "melhores musicas 90s", "web radio europa",
+  ];
+  const devices = [["Mobile", 60], ["Desktop", 35], ["Tablet", 5]];
+  const browsers = [["Chrome", 62], ["Safari", 19], ["Edge", 10], ["Firefox", 6], ["Opera", 3]];
+
+  const pick = (items) => {
+    const total = items.reduce((acc, x) => acc + x[x.length - 1], 0);
+    let r = Math.random() * total;
+    for (const item of items) {
+      r -= item[item.length - 1];
+      if (r <= 0) return item;
+    }
+    return items[0];
+  };
+
+  const nowMs = Date.now();
+  const stmt = env.DB.prepare(
+    `INSERT INTO pageviews (
+      site_id, visitor_hash, session_id, path, title, referrer,
+      source, source_category, search_query, country_code, country_name,
+      city, device_type, browser, os, screen_width, is_simulated, created_at
+    ) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+  );
+
+  const batch = [];
+  for (let i = 0; i < count; i++) {
+    const offsetSec =
+      i < 4
+        ? Math.floor(Math.random() * 220) + 5
+        : Math.floor(Math.random() * days * 86400) + 300;
+    const ts = utcNowIso(new Date(nowMs - offsetSec * 1000));
+    const [cCode, cName, city] = pick(weightedCountries);
+    const [srcName, srcCat] = pick(weightedSources);
+    const [path, title] = pick(samplePages);
+    const [dev] = pick(devices);
+    const [br] = pick(browsers);
+    const os = dev === "Mobile" ? (Math.random() < 0.65 ? "Android" : "iOS") : "Windows";
+    const vIdx = Math.floor(Math.random() * Math.max(15, Math.floor(count / 3)));
+    const visitor = `sim_v_${String(vIdx).padStart(4, "0")}`;
+    const session = `${visitor}_${Math.floor(offsetSec / 1800)}`;
+    const sQuery =
+      srcCat === "search" && Math.random() < 0.55
+        ? sampleQueries[Math.floor(Math.random() * sampleQueries.length)]
+        : "";
+
+    batch.push(
+      stmt.bind(
+        siteId, visitor, session, path, title, srcName, srcCat, sQuery,
+        cCode, cName, city, dev, br, os, dev === "Mobile" ? 390 : 1440, ts
+      )
+    );
+  }
+
+  // D1 batch aceita até ~100 statements por chamada com folga
+  for (let i = 0; i < batch.length; i += 80) {
+    await env.DB.batch(batch.slice(i, i + 80));
+  }
+
+  return jsonResponse({ ok: true, inserted: count });
+}
+
+async function handleClearSimulated(siteId, env) {
+  const res = await env.DB.prepare(
+    "DELETE FROM pageviews WHERE site_id = ? AND is_simulated = 1"
+  )
+    .bind(siteId)
+    .run();
+  return jsonResponse({ ok: true, deleted: res.meta.changes || 0 });
+}
+
+// ----------------------------- Roteador Principal --------------------------
+
+export default {
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    // 1. Tracker Universal
+    if (pathname === "/tracker.js") {
+      return new Response(TRACKER_JS, {
+        headers: {
+          "Content-Type": "application/javascript; charset=utf-8",
+          "Cache-Control": "public, max-age=300",
+          ...CORS_HEADERS,
+        },
+      });
+    }
+
+    // 2. Coleta de visitas reais (com auto-domínio!)
+    if (pathname === "/api/collect" && request.method === "POST") {
+      return handleCollect(request, env);
+    }
+
+    // 3. Health, Favicon & Manifest PWA
+    if (pathname === "/api/health") {
+      return jsonResponse({ status: "ok", service: "MeuAnalytics Pro", mode: "cloudflare-d1" });
+    }
+
+    if (pathname === "/favicon.ico") {
+      const svg =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+        '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+        '<stop offset="0%" stop-color="#6366f1"/><stop offset="100%" stop-color="#06b6d4"/>' +
+        '</linearGradient></defs>' +
+        '<rect width="64" height="64" rx="16" fill="url(#g)"/>' +
+        '<path d="M16 44L27 33L35 40L48 22" stroke="#fff" stroke-width="5" ' +
+        'stroke-linecap="round" stroke-linejoin="round" fill="none"/>' +
+        "</svg>";
+      return new Response(svg, { headers: { "Content-Type": "image/svg+xml" } });
+    }
+
+    if (pathname === "/manifest.json") {
+      return jsonResponse({
+        name: "Meu Analytics Pro",
+        short_name: "MeuAnalytics",
+        description: "Painel pessoal de tráfego real 24/7 para seus sites.",
+        start_url: "/",
+        display: "standalone",
+        background_color: "#070b14",
+        theme_color: "#070b14",
+        orientation: "any",
+        icons: [
+          { src: "/static/icon-192.png", sizes: "192x192", type: "image/png" },
+          { src: "/static/icon-512.png", sizes: "512x512", type: "image/png" },
+        ],
+      });
+    }
+
+    // 4. API de Sites e Estatísticas
+    if (pathname === "/api/sites") {
+      if (request.method === "GET") return handleListSites(env);
+      if (request.method === "POST") return handleCreateSite(request, env);
+    }
+
+    const siteMatch = pathname.match(/^\/api\/sites\/(\d+)$/);
+    if (siteMatch && request.method === "DELETE") {
+      return handleDeleteSite(Number(siteMatch[1]), env);
+    }
+
+    const statsMatch = pathname.match(/^\/api\/sites\/(\d+)\/stats$/);
+    if (statsMatch && request.method === "GET") {
+      return handleSiteStats(Number(statsMatch[1]), url, env);
+    }
+
+    const simMatch = pathname.match(/^\/api\/sites\/(\d+)\/simulate$/);
+    if (simMatch && request.method === "POST") {
+      return handleSimulate(Number(simMatch[1]), request, env);
+    }
+
+    const clearSimMatch = pathname.match(/^\/api\/sites\/(\d+)\/simulated$/);
+    if (clearSimMatch && request.method === "DELETE") {
+      return handleClearSimulated(Number(clearSimMatch[1]), env);
+    }
+
+    // 5. Frontend Estático (compatível com /static/* do modo Python local)
+    if (env.ASSETS) {
+      if (pathname.startsWith("/static/")) {
+        const assetUrl = new URL(request.url);
+        assetUrl.pathname = pathname.slice("/static".length);
+        return env.ASSETS.fetch(new Request(assetUrl.toString(), request));
+      }
+      return env.ASSETS.fetch(request);
+    }
+
+    return jsonResponse({ detail: "Rota não encontrada." }, 404);
+  },
+};

@@ -1,0 +1,728 @@
+/* MeuAnalytics Pro — Frontend Dashboard */
+
+const state = {
+  sites: [],
+  activeSiteId: null,
+  period: "30d",
+  includeSimulated: true,
+  trafficChart: null,
+  channelsChart: null,
+  worldMap: null,
+  refreshTimer: null,
+};
+
+const fmt = new Intl.NumberFormat("pt-BR");
+
+// ----------------------------- Helpers UI ----------------------------------
+
+function showToast(message) {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+function openModal(id) {
+  document.getElementById(id).classList.add("open");
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove("open");
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function timeAgo(isoStr) {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(isoStr).getTime()) / 1000));
+  if (diffSec < 60) return `há ${diffSec}s`;
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `há ${min}m`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 24) return `há ${hrs}h`;
+  return `há ${Math.floor(hrs / 24)}d`;
+}
+
+function setTrend(elId, value) {
+  const el = document.getElementById(elId);
+  if (value === null || value === undefined) {
+    el.textContent = "—";
+    el.className = "trend-badge";
+    return;
+  }
+  const sign = value > 0 ? "+" : "";
+  el.textContent = `${sign}${value}%`;
+  el.className = "trend-badge " + (value > 0 ? "trend-up" : value < 0 ? "trend-down" : "");
+}
+
+// ----------------------------- API Calls -----------------------------------
+
+async function apiFetch(url, options = {}) {
+  const resp = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.detail || "Erro ao comunicar com o servidor.");
+  }
+  return data;
+}
+
+async function loadSites(selectId = null) {
+  state.sites = await apiFetch("/api/sites");
+  renderSidebarSites();
+
+  if (state.sites.length === 0) {
+    state.activeSiteId = null;
+    document.getElementById("emptyState").style.display = "grid";
+    document.getElementById("dashboardContent").style.display = "none";
+    document.getElementById("headerSiteName").textContent = "Nenhum site cadastrado";
+    document.getElementById("headerSiteDomain").style.display = "none";
+    document.getElementById("liveBadge").style.display = "none";
+    document.getElementById("btnOpenInstall").style.display = "none";
+    return;
+  }
+
+  document.getElementById("emptyState").style.display = "none";
+  document.getElementById("dashboardContent").style.display = "block";
+  document.getElementById("btnOpenInstall").style.display = "inline-block";
+
+  if (selectId && state.sites.some((s) => s.id === selectId)) {
+    state.activeSiteId = selectId;
+  } else if (!state.activeSiteId || !state.sites.some((s) => s.id === state.activeSiteId)) {
+    state.activeSiteId = state.sites[0].id;
+  }
+
+  renderSidebarSites();
+  await loadStats();
+}
+
+async function loadStats() {
+  if (!state.activeSiteId) return;
+  const url = `/api/sites/${state.activeSiteId}/stats?period=${state.period}&include_simulated=${state.includeSimulated}`;
+  const data = await apiFetch(url);
+  renderDashboard(data);
+}
+
+// ----------------------------- Renderização --------------------------------
+
+function renderSidebarSites() {
+  const container = document.getElementById("siteList");
+  if (!state.sites.length) {
+    container.innerHTML = `<div class="empty-mini">Nenhum domínio ainda</div>`;
+    return;
+  }
+
+  container.innerHTML = state.sites
+    .map((site) => {
+      const active = site.id === state.activeSiteId ? "active" : "";
+      return `
+        <button class="site-item ${active}" data-site-id="${site.id}">
+          <div style="min-width:0;">
+            <div class="site-item-name">${escapeHtml(site.name)}</div>
+            <div class="site-item-domain">${escapeHtml(site.domain)}</div>
+          </div>
+          <div class="site-item-meta">
+            <span class="site-views-pill">${fmt.format(site.total_views)}</span>
+          </div>
+        </button>
+      `;
+    })
+    .join("");
+
+  container.querySelectorAll(".site-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.activeSiteId = Number(btn.dataset.siteId);
+      renderSidebarSites();
+      loadStats();
+      document.getElementById("sidebar").classList.remove("open");
+    });
+  });
+}
+
+function renderDashboard(data) {
+  const { site, kpis } = data;
+
+  // Header
+  document.getElementById("headerSiteName").textContent = site.name;
+  const domainEl = document.getElementById("headerSiteDomain");
+  domainEl.textContent = site.domain;
+  domainEl.style.display = "inline-block";
+
+  const liveEl = document.getElementById("liveBadge");
+  liveEl.style.display = "inline-flex";
+  document.getElementById("activeNowCount").textContent = fmt.format(kpis.active_now);
+
+  // Banner de simulação
+  const clearBtn = document.getElementById("btnClearSim");
+  const pill = document.getElementById("simStatusPill");
+  const hint = document.getElementById("simHintText");
+  if (kpis.simulated_count > 0) {
+    clearBtn.style.display = "inline-block";
+    pill.textContent = `${fmt.format(kpis.simulated_count)} acessos de demonstração ativos`;
+    hint.textContent = "Marque 'Só reais' no topo ou clique em 'Limpar Demo' quando quiser ver apenas visitas reais.";
+  } else {
+    clearBtn.style.display = "none";
+    pill.textContent = "Somente tráfego real";
+    hint.textContent = "Instale a tag no seu site ou clique em 'Simular Tráfego (Demo)' para testar os gráficos.";
+  }
+
+  // KPIs
+  document.getElementById("kpiPageviews").textContent = fmt.format(kpis.pageviews);
+  document.getElementById("kpiVisitors").textContent = fmt.format(kpis.unique_visitors);
+  document.getElementById("kpiSearches").textContent = fmt.format(kpis.search_visits);
+  document.getElementById("kpiPagesPerSession").textContent = `${kpis.pages_per_session} págs/sessão`;
+  document.getElementById("kpiSearchShare").textContent = `${kpis.search_share}% do tráfego`;
+
+  setTrend("trendPageviews", kpis.growth.pageviews);
+  setTrend("trendVisitors", kpis.growth.visitors);
+  setTrend("trendSearches", kpis.growth.searches);
+
+  if (kpis.top_country) {
+    document.getElementById("kpiTopCountry").textContent = `${kpis.top_country.flag} ${kpis.top_country.name}`;
+    document.getElementById("kpiTopCountrySub").textContent =
+      `${fmt.format(kpis.top_country.views)} acessos (${kpis.top_country.percent}%)`;
+  } else {
+    document.getElementById("kpiTopCountry").textContent = "—";
+    document.getElementById("kpiTopCountrySub").textContent = "Aguardando acessos";
+  }
+
+  // Gráficos & Mapas
+  renderTrafficChart(data.timeseries);
+  renderWorldMap(data.countries);
+  renderChannelsChart(data.categories);
+
+  // Listas
+  renderRankList(
+    "countriesList",
+    data.countries.map((c) => ({
+      icon: c.flag,
+      label: c.name,
+      value: c.views,
+      percent: c.percent,
+    })),
+    "Nenhum acesso por país ainda."
+  );
+
+  renderRankList(
+    "searchTermsList",
+    data.search_terms.map((q) => ({
+      icon: "🔎",
+      label: q.term,
+      value: q.count,
+      percent: null,
+    })),
+    "Nenhum termo de busca capturado ainda."
+  );
+
+  renderRankList(
+    "sourcesList",
+    data.sources.map((s) => ({
+      icon: s.category === "search" ? "🔍" : s.category === "social" ? "📣" : s.category === "direct" ? "⚡" : "🔗",
+      label: s.source,
+      value: s.views,
+      percent: s.percent,
+    })),
+    "Nenhuma origem registrada ainda."
+  );
+
+  renderRankList(
+    "pagesList",
+    data.pages.map((p) => ({
+      icon: "📄",
+      label: p.path,
+      value: p.views,
+      percent: p.percent,
+    })),
+    "Nenhuma página acessada ainda."
+  );
+
+  renderRankList(
+    "devicesList",
+    data.devices.map((d) => ({
+      icon: d.name === "Mobile" ? "📱" : d.name === "Tablet" ? "📲" : "💻",
+      label: d.name,
+      value: d.views,
+      percent: d.percent,
+    })),
+    "Sem dados."
+  );
+
+  renderRankList(
+    "browsersList",
+    data.browsers.map((b) => ({
+      icon: "🌐",
+      label: b.name,
+      value: b.views,
+      percent: b.percent,
+    })),
+    "Sem dados."
+  );
+
+  renderRecentFeed(data.recent);
+
+  // Atualiza snippet de instalação
+  updateInstallModal(site);
+}
+
+function renderRankList(containerId, items, emptyText) {
+  const el = document.getElementById(containerId);
+  if (!items || items.length === 0) {
+    el.innerHTML = `<div class="empty-mini">${emptyText}</div>`;
+    return;
+  }
+  const maxVal = Math.max(...items.map((i) => i.value), 1);
+  el.innerHTML = items
+    .map((item) => {
+      const width = Math.max(4, Math.round((item.value / maxVal) * 100));
+      const pctHtml = item.percent !== null && item.percent !== undefined
+        ? `<span class="rank-pct">${item.percent}%</span>`
+        : "";
+      return `
+        <div class="rank-item">
+          <div class="rank-bar" style="width:${width}%"></div>
+          <div class="rank-content">
+            <div class="rank-label">
+              <span>${item.icon}</span>
+              <span class="truncate" title="${escapeHtml(item.label)}">${escapeHtml(item.label)}</span>
+            </div>
+            <div class="rank-value">
+              <span>${fmt.format(item.value)}</span>
+              ${pctHtml}
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderRecentFeed(recent) {
+  const el = document.getElementById("recentFeed");
+  if (!recent || recent.length === 0) {
+    el.innerHTML = `<div class="empty-mini">Aguardando os primeiros acessos em tempo real...</div>`;
+    return;
+  }
+
+  el.innerHTML = recent
+    .map((hit) => {
+      const cityPart = hit.city ? ` • ${escapeHtml(hit.city)}` : "";
+      const qPart = hit.search_query ? ` • 🔎 "${escapeHtml(hit.search_query)}"` : "";
+      const simTag = hit.is_simulated ? `<span class="tag-demo">DEMO</span>` : "";
+      return `
+        <div class="feed-item">
+          <div class="feed-top">
+            <span class="feed-path">${escapeHtml(hit.path)}</span>
+            <span class="muted" style="font-size:11px; flex-shrink:0;">${timeAgo(hit.created_at)}</span>
+          </div>
+          <div class="feed-meta">
+            <span>${hit.flag} ${escapeHtml(hit.country_name)}${cityPart}</span>
+            <span>• ${escapeHtml(hit.source)}</span>
+            <span>• ${escapeHtml(hit.device)}</span>
+            ${qPart}
+            ${simTag}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+// ----------------------------- Gráficos ------------------------------------
+
+function renderTrafficChart(timeseries) {
+  const ctx = document.getElementById("trafficChart").getContext("2d");
+  const labels = timeseries.map((t) => t.label);
+  const pageviews = timeseries.map((t) => t.pageviews);
+  const visitors = timeseries.map((t) => t.visitors);
+  const searches = timeseries.map((t) => t.searches);
+
+  if (state.trafficChart) {
+    state.trafficChart.destroy();
+  }
+
+  const gradIndigo = ctx.createLinearGradient(0, 0, 0, 290);
+  gradIndigo.addColorStop(0, "rgba(99, 102, 241, 0.36)");
+  gradIndigo.addColorStop(1, "rgba(99, 102, 241, 0.0)");
+
+  const gradCyan = ctx.createLinearGradient(0, 0, 0, 290);
+  gradCyan.addColorStop(0, "rgba(6, 182, 212, 0.25)");
+  gradCyan.addColorStop(1, "rgba(6, 182, 212, 0.0)");
+
+  state.trafficChart = new Chart(ctx, {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        {
+          label: "Visualizações",
+          data: pageviews,
+          borderColor: "#6366f1",
+          backgroundColor: gradIndigo,
+          borderWidth: 2.5,
+          fill: true,
+          tension: 0.36,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+        },
+        {
+          label: "Visitantes Únicos",
+          data: visitors,
+          borderColor: "#06b6d4",
+          backgroundColor: gradCyan,
+          borderWidth: 2.2,
+          fill: true,
+          tension: 0.36,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+        },
+        {
+          label: "Buscas Orgânicas",
+          data: searches,
+          borderColor: "#10b981",
+          backgroundColor: "transparent",
+          borderWidth: 2,
+          borderDash: [5, 4],
+          fill: false,
+          tension: 0.36,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "#0f172a",
+          borderColor: "rgba(148,163,184,0.25)",
+          borderWidth: 1,
+          titleColor: "#f8fafc",
+          bodyColor: "#cbd5e1",
+          padding: 12,
+          cornerRadius: 10,
+        },
+      },
+      scales: {
+        x: {
+          grid: { color: "rgba(148,163,184,0.06)" },
+          ticks: { color: "#64748b", maxTicksLimit: 10, font: { size: 11 } },
+        },
+        y: {
+          beginAtZero: true,
+          grid: { color: "rgba(148,163,184,0.08)" },
+          ticks: { color: "#64748b", precision: 0, font: { size: 11 } },
+        },
+      },
+    },
+  });
+}
+
+function renderChannelsChart(categories) {
+  const ctx = document.getElementById("channelsChart").getContext("2d");
+  if (state.channelsChart) {
+    state.channelsChart.destroy();
+  }
+
+  const colorMap = {
+    search: "#10b981",
+    direct: "#6366f1",
+    social: "#06b6d4",
+    referral: "#f59e0b",
+    campaign: "#ec4899",
+  };
+
+  const hasData = categories && categories.length > 0;
+  const labels = hasData ? categories.map((c) => c.label) : ["Sem dados"];
+  const values = hasData ? categories.map((c) => c.views) : [1];
+  const colors = hasData
+    ? categories.map((c) => colorMap[c.key] || "#94a3b8")
+    : ["rgba(148,163,184,0.15)"];
+
+  state.channelsChart = new Chart(ctx, {
+    type: "doughnut",
+    data: {
+      labels,
+      datasets: [
+        {
+          data: values,
+          backgroundColor: colors,
+          borderColor: "#0f172a",
+          borderWidth: 3,
+          hoverOffset: 6,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: "66%",
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: { color: "#cbd5e1", boxWidth: 10, padding: 14, font: { size: 11.5 } },
+        },
+        tooltip: {
+          enabled: hasData,
+          backgroundColor: "#0f172a",
+          borderColor: "rgba(148,163,184,0.25)",
+          borderWidth: 1,
+          padding: 10,
+        },
+      },
+    },
+  });
+}
+
+function renderWorldMap(countries) {
+  const mapEl = document.getElementById("worldMap");
+  mapEl.innerHTML = "";
+
+  if (typeof jsVectorMap === "undefined") {
+    mapEl.innerHTML = `<div class="empty-mini" style="padding-top:130px;">Mapa offline — ranking por país disponível ao lado.</div>`;
+    return;
+  }
+
+  const values = {};
+  countries.forEach((c) => {
+    if (c.code && c.code.length === 2 && c.code !== "UN") {
+      values[c.code.toUpperCase()] = c.views;
+    }
+  });
+
+  try {
+    state.worldMap = new jsVectorMap({
+      selector: "#worldMap",
+      map: "world",
+      backgroundColor: "transparent",
+      zoomButtons: false,
+      zoomOnScroll: false,
+      regionStyle: {
+        initial: {
+          fill: "#1e293b",
+          stroke: "#0f172a",
+          strokeWidth: 0.6,
+          fillOpacity: 1,
+        },
+        hover: {
+          fill: "#38bdf8",
+          fillOpacity: 0.9,
+        },
+      },
+      series: {
+        regions: [
+          {
+            attribute: "fill",
+            scale: ["#312e81", "#6366f1", "#06b6d4", "#10b981"],
+            values,
+          },
+        ],
+      },
+      onRegionTooltipShow(event, tooltip, code) {
+        const count = values[code] || 0;
+        tooltip.text(
+          `${tooltip.text()} — ${fmt.format(count)} ${count === 1 ? "acesso" : "acessos"}`
+        );
+      },
+    });
+  } catch (err) {
+    mapEl.innerHTML = `<div class="empty-mini" style="padding-top:130px;">Mapa carregado no ranking ao lado.</div>`;
+  }
+}
+
+function updateInstallModal(site) {
+  const origin = window.location.origin;
+  document.getElementById("installDomainLabel").textContent = site.domain;
+  const isCloud = !["127.0.0.1", "localhost"].includes(window.location.hostname);
+  const snippet = isCloud
+    ? `<script defer src="${origin}/tracker.js"></script>`
+    : `<script defer src="${origin}/tracker.js" data-site-key="${site.site_key}" data-domain="${site.domain}"></script>`;
+  document.getElementById("installSnippetCode").textContent = snippet;
+}
+
+// ----------------------------- Eventos -------------------------------------
+
+function bindEvents() {
+  // Abrir modais
+  ["btnOpenAddSite", "btnAddSiteTop", "btnEmptyAdd"].forEach((id) => {
+    document.getElementById(id).addEventListener("click", () => {
+      document.getElementById("formAddSite").reset();
+      openModal("modalAddSite");
+      setTimeout(() => document.getElementById("inputSiteName").focus(), 50);
+    });
+  });
+
+  document.getElementById("btnOpenInstall").addEventListener("click", () => openModal("modalInstall"));
+  document.getElementById("btnOpenApkInfo").addEventListener("click", () => openModal("modalApkInfo"));
+  document.getElementById("btnShutdownApp").addEventListener("click", async () => {
+    if (!confirm("Deseja encerrar o servidor em segundo plano do MeuAnalytics Pro?")) return;
+    try {
+      await apiFetch("/api/shutdown", { method: "POST" });
+      showToast("Servidor encerrado. Você já pode fechar esta janela.");
+      clearInterval(state.refreshTimer);
+      setTimeout(() => window.close(), 700);
+    } catch {
+      showToast("Servidor encerrado.");
+    }
+  });
+
+  // Fechar modais
+  document.querySelectorAll("[data-close]").forEach((btn) => {
+    btn.addEventListener("click", () => closeModal(btn.dataset.close));
+  });
+  document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) backdrop.classList.remove("open");
+    });
+  });
+
+  // Menu mobile
+  document.getElementById("btnToggleMenu").addEventListener("click", () => {
+    document.getElementById("sidebar").classList.toggle("open");
+  });
+
+  // Período
+  document.querySelectorAll(".period-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".period-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.period = btn.dataset.period;
+      loadStats();
+    });
+  });
+
+  // Toggle apenas reais
+  document.getElementById("toggleOnlyReal").addEventListener("change", (e) => {
+    state.includeSimulated = !e.target.checked;
+    loadStats();
+  });
+
+  // Cadastrar site
+  document.getElementById("formAddSite").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = document.getElementById("inputSiteName").value.trim();
+    const domain = document.getElementById("inputSiteDomain").value.trim();
+    try {
+      const created = await apiFetch("/api/sites", {
+        method: "POST",
+        body: JSON.stringify({ name, domain }),
+      });
+      closeModal("modalAddSite");
+      showToast(`Site "${created.domain}" cadastrado!`);
+      await loadSites(created.id);
+      openModal("modalInstall");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  // Copiar snippet
+  document.getElementById("btnCopySnippet").addEventListener("click", async () => {
+    const code = document.getElementById("installSnippetCode").textContent;
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast("Código copiado! Cole dentro do <head> do seu site.");
+    } catch {
+      showToast("Selecione e copie o código manualmente.");
+    }
+  });
+
+  // Excluir site
+  document.getElementById("btnDeleteCurrentSite").addEventListener("click", async () => {
+    const site = state.sites.find((s) => s.id === state.activeSiteId);
+    if (!site) return;
+    if (!confirm(`Tem certeza que deseja excluir "${site.domain}" e todo o histórico dele?`)) return;
+    try {
+      await apiFetch(`/api/sites/${site.id}`, { method: "DELETE" });
+      closeModal("modalInstall");
+      showToast(`Site "${site.domain}" removido.`);
+      await loadSites();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  // Simular tráfego demo
+  document.getElementById("btnSimulate").addEventListener("click", async () => {
+    if (!state.activeSiteId) return;
+    try {
+      const res = await apiFetch(`/api/sites/${state.activeSiteId}/simulate`, {
+        method: "POST",
+        body: JSON.stringify({ count: 220, days: 30 }),
+      });
+      showToast(`${res.inserted} acessos de demonstração gerados!`);
+      await loadSites(state.activeSiteId);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  // Limpar demo
+  document.getElementById("btnClearSim").addEventListener("click", async () => {
+    if (!state.activeSiteId) return;
+    try {
+      const res = await apiFetch(`/api/sites/${state.activeSiteId}/simulated`, {
+        method: "DELETE",
+      });
+      showToast(`${res.deleted} acessos de demonstração removidos.`);
+      await loadSites(state.activeSiteId);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  // Testar 1 visita real agora
+  document.getElementById("btnSendRealPing").addEventListener("click", async () => {
+    const site = state.sites.find((s) => s.id === state.activeSiteId);
+    if (!site) return;
+    try {
+      await apiFetch("/api/collect", {
+        method: "POST",
+        body: JSON.stringify({
+          site_key: site.site_key,
+          domain: site.domain,
+          url: `https://${site.domain}/?q=teste+real`,
+          title: `${site.name} — Visita Real`,
+          referrer: "https://www.google.com/",
+          screen_width: window.innerWidth,
+        }),
+      });
+      showToast("1 visita real registrada com sucesso!");
+      await loadSites(state.activeSiteId);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+}
+
+// ----------------------------- Inicialização -------------------------------
+
+document.addEventListener("DOMContentLoaded", async () => {
+  const isCloud = !["127.0.0.1", "localhost"].includes(window.location.hostname);
+  if (isCloud) {
+    const shutdownBtn = document.getElementById("btnShutdownApp");
+    if (shutdownBtn) shutdownBtn.style.display = "none";
+    const modeLabel = document.getElementById("serverModeLabel");
+    if (modeLabel) modeLabel.textContent = "Cloudflare 24/7 Ativo";
+  }
+
+  bindEvents();
+  await loadSites();
+
+  // Atualização silenciosa em tempo real a cada 10s
+  state.refreshTimer = setInterval(() => {
+    if (state.activeSiteId && document.visibilityState === "visible") {
+      loadStats().catch(() => {});
+    }
+  }, 10000);
+});
