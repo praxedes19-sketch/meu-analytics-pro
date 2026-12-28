@@ -878,6 +878,34 @@ async function loadNotifications(triggerPush = true) {
   } catch {}
 }
 
+async function checkWebUpdatePill() {
+  if (!window.AndroidBridge) return;
+  try {
+    const resp = await fetch("https://api.github.com/repos/praxedes19-sketch/meu-analytics-pro/releases/latest");
+    if (!resp.ok) return;
+    const rel = await resp.json();
+    const latest = (rel.tag_name || "").replace(/^v/i, "");
+    const installed = localStorage.getItem("ma_apk_version") || "1.2.0";
+    if (!latest || latest === installed) return;
+    const toNum = (v) => v.split(".").map((n) => parseInt(n, 10) || 0);
+    const a = toNum(latest), b = toNum(installed);
+    let isNewer = false;
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      if ((a[i] || 0) > (b[i] || 0)) { isNewer = true; break; }
+      if ((a[i] || 0) < (b[i] || 0)) break;
+    }
+    if (!isNewer) return;
+    const apkAsset = (rel.assets || []).find((x) => (x.name || "").endsWith(".apk"));
+    const url = apkAsset ? apkAsset.browser_download_url : rel.html_url;
+    const btn = document.getElementById("btnAppUpdate");
+    if (btn && url) {
+      btn.href = url;
+      btn.textContent = `🚀 Nova atualização (${rel.tag_name})`;
+      btn.style.display = "inline-flex";
+    }
+  } catch {}
+}
+
 // ----------------------------- Inicialização -------------------------------
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -892,6 +920,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   bindEvents();
   await loadSites();
   await loadNotifications(false);
+  checkWebUpdatePill();
 
   // Atualização silenciosa em tempo real a cada 10s
   state.refreshTimer = setInterval(() => {
