@@ -102,9 +102,15 @@ async function loadSites(selectId = null) {
 
   if (selectId && state.sites.some((s) => s.id === selectId)) {
     state.activeSiteId = selectId;
-  } else if (!state.activeSiteId || !state.sites.some((s) => s.id === state.activeSiteId)) {
-    state.activeSiteId = state.sites[0].id;
+  } else {
+    const savedId = Number(localStorage.getItem("ma_active_site_id") || 0);
+    if (savedId && state.sites.some((s) => s.id === savedId)) {
+      state.activeSiteId = savedId;
+    } else if (!state.activeSiteId || !state.sites.some((s) => s.id === state.activeSiteId)) {
+      state.activeSiteId = state.sites[0].id;
+    }
   }
+  localStorage.setItem("ma_active_site_id", String(state.activeSiteId));
 
   renderSidebarSites();
   await loadStats();
@@ -146,6 +152,10 @@ function renderSidebarSites() {
   container.querySelectorAll(".site-item").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeSiteId = Number(btn.dataset.siteId);
+      localStorage.setItem("ma_active_site_id", String(state.activeSiteId));
+      state.lastTrafficKey = "";
+      state.lastChannelsKey = "";
+      state.lastMapKey = "";
       renderSidebarSites();
       loadStats();
       document.getElementById("sidebar").classList.remove("open");
@@ -610,12 +620,22 @@ function bindEvents() {
     document.getElementById("sidebar").classList.toggle("open");
   });
 
-  // Período
+  // Período (salva no localStorage também)
+  const savedPeriod = localStorage.getItem("ma_period");
+  if (savedPeriod) {
+    const matchBtn = document.querySelector(`.period-btn[data-period="${savedPeriod}"]`);
+    if (matchBtn) {
+      document.querySelectorAll(".period-btn").forEach((b) => b.classList.remove("active"));
+      matchBtn.classList.add("active");
+      state.period = savedPeriod;
+    }
+  }
   document.querySelectorAll(".period-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".period-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.period = btn.dataset.period;
+      localStorage.setItem("ma_period", state.period);
       loadStats();
     });
   });
