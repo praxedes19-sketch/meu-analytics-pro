@@ -144,6 +144,14 @@ function extractPath(urlOrPath) {
   }
 }
 
+const BOT_UA_REGEX =
+  /bot|crawl|spider|slurp|mediapartners|adsbot|facebookexternalhit|meta-externalagent|whatsapp|telegrambot|discordbot|twitterbot|linkedinbot|pinterest|lighthouse|pagespeed|headlesschrome|phantomjs|puppeteer|playwright|python-requests|curl\/|wget\/|ahrefs|semrush|mj12bot|dotbot|bytespider|gptbot|claudebot|applebot|bingpreview|duckduckbot|yandex/i;
+
+function isBotUserAgent(ua) {
+  if (!ua || ua.trim().length < 8) return true;
+  return BOT_UA_REGEX.test(ua);
+}
+
 function parseUserAgent(ua) {
   const s = (ua || "").toLowerCase();
   let device = "Desktop";
@@ -402,6 +410,9 @@ async function handleCollect(request, env) {
     "0.0.0.0";
 
   const ua = request.headers.get("user-agent") || "";
+  if (isBotUserAgent(ua)) {
+    return jsonResponse({ ok: true, ignored: "bot" });
+  }
   const { device, browser, os } = parseUserAgent(ua);
   const { source, category, searchQuery: parsedQuery } = parseSourceAndSearch(
     payload.url || "/",
@@ -678,6 +689,14 @@ async function createNotification(env, { siteId = null, type, title, body, nowIs
 }
 
 async function triggerVisitNotifications(env, ctx) {
+  // 0. Limpeza automática de sessões antigas (> 1h) para manter o banco D1 sempre leve
+  try {
+    const oneHourAgo = utcNowIso(new Date(Date.now() - 60 * 60 * 1000));
+    await env.DB.prepare("DELETE FROM live_sessions WHERE last_seen_at < ?")
+      .bind(oneHourAgo)
+      .run();
+  } catch {}
+
   const settings = await getNotificationSettings(env);
   if (!settings.enabled) return;
 
@@ -781,6 +800,14 @@ async function handleGetNotifications(env) {
 
 async function handlePendingNotifications(url, env) {
   const afterId = Math.max(0, parseInt(url.searchParams.get("after_id") || "0", 10) || 0);
+  // 0. Limpeza automática de sessões antigas (> 1h) para manter o banco D1 sempre leve
+  try {
+    const oneHourAgo = utcNowIso(new Date(Date.now() - 60 * 60 * 1000));
+    await env.DB.prepare("DELETE FROM live_sessions WHERE last_seen_at < ?")
+      .bind(oneHourAgo)
+      .run();
+  } catch {}
+
   const settings = await getNotificationSettings(env);
   if (!settings.enabled) {
     return jsonResponse({ items: [], latest_id: afterId });
@@ -860,6 +887,14 @@ async function handleTestNotification(env) {
 }
 
 async function runScheduledChecks(env) {
+  // 0. Limpeza automática de sessões antigas (> 1h) para manter o banco D1 sempre leve
+  try {
+    const oneHourAgo = utcNowIso(new Date(Date.now() - 60 * 60 * 1000));
+    await env.DB.prepare("DELETE FROM live_sessions WHERE last_seen_at < ?")
+      .bind(oneHourAgo)
+      .run();
+  } catch {}
+
   const settings = await getNotificationSettings(env);
   if (!settings.enabled) return;
 
@@ -1054,22 +1089,34 @@ async function handleSiteStats(siteId, url, env) {
   const period = url.searchParams.get("period") || "30d";
   const includeSimParam = url.searchParams.get("include_simulated");
   const includeSimulated = includeSimParam !== "false";
+  const isAll = siteId === 0;
 
-  const site = await env.DB.prepare("SELECT * FROM sites WHERE id = ?")
-    .bind(siteId)
-    .first();
-  if (!site) return jsonResponse({ detail: "Site não encontrado." }, 404);
+  let site;
+  if (isAll) {
+    site = { id: 0, name: "Todos os Sites", domain: "Rede Completa", site_key: "all" };
+  } else {
+    site = await env.DB.prepare("SELECT * FROM sites WHERE id = ?")
+      .bind(siteId)
+      .first();
+    if (!site) return jsonResponse({ detail: "Site não encontrado." }, 404);
+  }
 
   const nowMs = Date.now();
   const liveCutoff = utcNowIso(new Date(nowMs - 75 * 1000));
 
   // MODO AO VIVO: exibe somente quem está conectado no site AGORA (some assim que sai)
   if (period === "live") {
-    const { results: liveRows } = await env.DB.prepare(
-      "SELECT * FROM live_sessions WHERE site_id = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC"
-    )
-      .bind(siteId, liveCutoff)
-      .all();
+    const liveQuery = isAll
+      ? env.DB.prepare(
+          `SELECT l.*, s.domain AS site_domain
+           FROM live_sessions l LEFT JOIN sites s ON s.id = l.site_id
+           WHERE l.last_seen_at >= ? ORDER BY l.last_seen_at DESC`
+        ).bind(liveCutoff)
+      : env.DB.prepare(
+          "SELECT * FROM live_sessions WHERE site_id = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC"
+        ).bind(siteId, liveCutoff);
+
+    const { results: liveRows } = await liveQuery.all();
 
     const rows = liveRows || [];
     const total = rows.length;
@@ -1128,14 +1175,17 @@ async function handleSiteStats(siteId, url, env) {
     );
 
     const pages = groupBy(
-      (r) => r.path,
-      (r, count) => ({
-        path: r.path,
-        title: r.path,
-        views: count,
-        visitors: count,
-        percent: pct(count),
-      })
+      (r) => (isAll && r.site_domain ? `${r.site_domain}${r.path}` : r.path),
+      (r, count) => {
+        const displayPath = isAll && r.site_domain ? `${r.site_domain}${r.path}` : r.path;
+        return {
+          path: displayPath,
+          title: displayPath,
+          views: count,
+          visitors: count,
+          percent: pct(count),
+        };
+      }
     );
 
     const devices = groupBy(
@@ -1177,7 +1227,7 @@ async function handleSiteStats(siteId, url, env) {
       devices,
       browsers,
       recent: rows.map((r) => ({
-        path: r.path,
+        path: isAll && r.site_domain ? `${r.site_domain}${r.path}` : r.path,
         source: r.source,
         category: r.source_category,
         search_query: "",
@@ -1201,9 +1251,11 @@ async function handleSiteStats(siteId, url, env) {
   };
   const deltaMs = periodMsMap[period] || null;
   const simClause = includeSimulated ? "" : "AND is_simulated = 0";
+  const siteWhere = isAll ? "1=1" : "site_id = ?";
+  const baseParams = isAll ? [] : [siteId];
 
   let timeFilter = "";
-  let params = [siteId];
+  let params = [...baseParams];
   let startIso = null;
   let prevStartIso = null;
 
@@ -1211,10 +1263,9 @@ async function handleSiteStats(siteId, url, env) {
     startIso = utcNowIso(new Date(nowMs - deltaMs));
     prevStartIso = utcNowIso(new Date(nowMs - deltaMs * 2));
     timeFilter = "AND created_at >= ?";
-    params = [siteId, startIso];
+    params = [...baseParams, startIso];
   }
 
-  const fiveMinAgo = utcNowIso(new Date(nowMs - 5 * 60 * 1000));
   const bucketExpr = period === "24h" ? "substr(created_at, 1, 13)" : "substr(created_at, 1, 10)";
 
   // Executa todas as consultas em paralelo no D1 para resposta ultra-rápida
@@ -1239,7 +1290,7 @@ async function handleSiteStats(siteId, url, env) {
         COUNT(DISTINCT session_id) AS sessions,
         SUM(CASE WHEN source_category = 'search' THEN 1 ELSE 0 END) AS search_visits,
         SUM(CASE WHEN is_simulated = 1 THEN 1 ELSE 0 END) AS simulated_count
-      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}`
+      FROM pageviews WHERE ${siteWhere} ${timeFilter} ${simClause}`
     ).bind(...params).first(),
 
     deltaMs
@@ -1249,14 +1300,14 @@ async function handleSiteStats(siteId, url, env) {
             COUNT(DISTINCT visitor_hash) AS unique_visitors,
             SUM(CASE WHEN source_category = 'search' THEN 1 ELSE 0 END) AS search_visits
           FROM pageviews
-          WHERE site_id = ? AND created_at >= ? AND created_at < ? ${simClause}`
-        ).bind(siteId, prevStartIso, startIso).first()
+          WHERE ${siteWhere} AND created_at >= ? AND created_at < ? ${simClause}`
+        ).bind(...baseParams, prevStartIso, startIso).first()
       : Promise.resolve(null),
 
     env.DB.prepare(
       `SELECT COUNT(*) AS active_now
-      FROM live_sessions WHERE site_id = ? AND last_seen_at >= ?`
-    ).bind(siteId, liveCutoff).first(),
+      FROM live_sessions WHERE ${siteWhere} AND last_seen_at >= ?`
+    ).bind(...baseParams, liveCutoff).first(),
 
     env.DB.prepare(
       `SELECT
@@ -1264,58 +1315,73 @@ async function handleSiteStats(siteId, url, env) {
         COUNT(*) AS pageviews,
         COUNT(DISTINCT visitor_hash) AS visitors,
         SUM(CASE WHEN source_category = 'search' THEN 1 ELSE 0 END) AS searches
-      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      FROM pageviews WHERE ${siteWhere} ${timeFilter} ${simClause}
       GROUP BY bucket ORDER BY bucket ASC`
     ).bind(...params).all(),
 
     env.DB.prepare(
       `SELECT country_code, country_name, COUNT(*) AS views, COUNT(DISTINCT visitor_hash) AS visitors
-      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      FROM pageviews WHERE ${siteWhere} ${timeFilter} ${simClause}
       GROUP BY country_code, country_name ORDER BY views DESC LIMIT 25`
     ).bind(...params).all(),
 
     env.DB.prepare(
       `SELECT source, source_category, COUNT(*) AS views, COUNT(DISTINCT visitor_hash) AS visitors
-      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      FROM pageviews WHERE ${siteWhere} ${timeFilter} ${simClause}
       GROUP BY source, source_category ORDER BY views DESC LIMIT 12`
     ).bind(...params).all(),
 
     env.DB.prepare(
       `SELECT source_category, COUNT(*) AS views
-      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      FROM pageviews WHERE ${siteWhere} ${timeFilter} ${simClause}
       GROUP BY source_category ORDER BY views DESC`
     ).bind(...params).all(),
 
     env.DB.prepare(
       `SELECT search_query, COUNT(*) AS count, source
-      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause} AND search_query != ''
+      FROM pageviews WHERE ${siteWhere} ${timeFilter} ${simClause} AND search_query != ''
       GROUP BY search_query ORDER BY count DESC LIMIT 15`
     ).bind(...params).all(),
 
-    env.DB.prepare(
-      `SELECT path, MAX(title) AS title, COUNT(*) AS views, COUNT(DISTINCT visitor_hash) AS visitors
-      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
-      GROUP BY path ORDER BY views DESC LIMIT 15`
-    ).bind(...params).all(),
+    isAll
+      ? env.DB.prepare(
+          `SELECT (s.domain || p.path) AS path, MAX(p.title) AS title, COUNT(*) AS views, COUNT(DISTINCT p.visitor_hash) AS visitors
+          FROM pageviews p LEFT JOIN sites s ON s.id = p.site_id
+          WHERE 1=1 ${timeFilter.replace("created_at", "p.created_at")} ${simClause.replace("is_simulated", "p.is_simulated")}
+          GROUP BY s.domain, p.path ORDER BY views DESC LIMIT 15`
+        ).bind(...params).all()
+      : env.DB.prepare(
+          `SELECT path, MAX(title) AS title, COUNT(*) AS views, COUNT(DISTINCT visitor_hash) AS visitors
+          FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+          GROUP BY path ORDER BY views DESC LIMIT 15`
+        ).bind(...params).all(),
 
     env.DB.prepare(
       `SELECT device_type, COUNT(*) AS views
-      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      FROM pageviews WHERE ${siteWhere} ${timeFilter} ${simClause}
       GROUP BY device_type ORDER BY views DESC`
     ).bind(...params).all(),
 
     env.DB.prepare(
       `SELECT browser, COUNT(*) AS views
-      FROM pageviews WHERE site_id = ? ${timeFilter} ${simClause}
+      FROM pageviews WHERE ${siteWhere} ${timeFilter} ${simClause}
       GROUP BY browser ORDER BY views DESC LIMIT 6`
     ).bind(...params).all(),
 
-    env.DB.prepare(
-      `SELECT path, source, source_category, search_query, country_code, country_name,
-        city, device_type, browser, is_simulated, created_at
-      FROM pageviews WHERE site_id = ? ${simClause}
-      ORDER BY created_at DESC LIMIT 20`
-    ).bind(siteId).all(),
+    isAll
+      ? env.DB.prepare(
+          `SELECT (s.domain || p.path) AS path, p.source, p.source_category, p.search_query, p.country_code, p.country_name,
+            p.city, p.device_type, p.browser, p.is_simulated, p.created_at
+          FROM pageviews p LEFT JOIN sites s ON s.id = p.site_id
+          WHERE 1=1 ${simClause.replace("is_simulated", "p.is_simulated")}
+          ORDER BY p.created_at DESC LIMIT 20`
+        ).all()
+      : env.DB.prepare(
+          `SELECT path, source, source_category, search_query, country_code, country_name,
+            city, device_type, browser, is_simulated, created_at
+          FROM pageviews WHERE site_id = ? ${simClause}
+          ORDER BY created_at DESC LIMIT 20`
+        ).bind(siteId).all(),
   ]);
 
   const pageviews = Number(kpiRow?.pageviews || 0);

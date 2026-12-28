@@ -134,24 +134,29 @@ async function loadSites(selectId = null) {
   const resetEl = document.getElementById("btnResetCurrentSite");
   if (resetEl) resetEl.style.display = "inline-block";
 
-  if (selectId && state.sites.some((s) => s.id === selectId)) {
+  if (selectId !== null && (selectId === 0 || state.sites.some((s) => s.id === selectId))) {
     state.activeSiteId = selectId;
   } else {
-    const savedId = Number(localStorage.getItem("ma_active_site_id") || 0);
-    if (savedId && state.sites.some((s) => s.id === savedId)) {
+    const rawSaved = localStorage.getItem("ma_active_site_id");
+    const savedId = rawSaved !== null ? Number(rawSaved) : null;
+    if (savedId === 0 && state.sites.length > 1) {
+      state.activeSiteId = 0;
+    } else if (savedId && state.sites.some((s) => s.id === savedId)) {
       state.activeSiteId = savedId;
-    } else if (!state.activeSiteId || !state.sites.some((s) => s.id === state.activeSiteId)) {
+    } else if (state.activeSiteId === null || (state.activeSiteId !== 0 && !state.sites.some((s) => s.id === state.activeSiteId))) {
       state.activeSiteId = state.sites[0].id;
     }
   }
   localStorage.setItem("ma_active_site_id", String(state.activeSiteId));
+  const resetBtnTop = document.getElementById("btnResetCurrentSite");
+  if (resetBtnTop) resetBtnTop.style.display = state.activeSiteId === 0 ? "none" : "inline-block";
 
   renderSidebarSites();
   await loadStats();
 }
 
 async function loadStats() {
-  if (!state.activeSiteId) return;
+  if (state.activeSiteId === null || state.activeSiteId === undefined) return;
   const url = `/api/sites/${state.activeSiteId}/stats?period=${state.period}&include_simulated=${state.includeSimulated}`;
   const data = await apiFetch(url);
   renderDashboard(data);
@@ -180,30 +185,53 @@ function renderSidebarSites() {
     state.lastTrafficKey = "";
     state.lastChannelsKey = "";
     state.lastMapKey = "";
+    const resetBtnTop = document.getElementById("btnResetCurrentSite");
+    if (resetBtnTop) resetBtnTop.style.display = state.activeSiteId === 0 ? "none" : "inline-block";
     renderSidebarSites();
     loadStats();
     closeSidebar();
   };
 
-  container.innerHTML = state.sites
-    .map((site) => {
-      const active = site.id === state.activeSiteId ? "active" : "";
-      return `
-        <button class="site-item ${active}" data-site-id="${site.id}">
+  const totalAllViews = state.sites.reduce((acc, s) => acc + Number(s.total_views || 0), 0);
+  const allSidebarItem =
+    state.sites.length > 1
+      ? `
+        <button class="site-item ${state.activeSiteId === 0 ? "active" : ""}" data-site-id="0">
           <div class="site-item-left">
-            ${siteLogoHtml(site.domain)}
+            <span style="font-size:18px; width:20px; text-align:center;">🌐</span>
             <div style="min-width:0;">
-              <div class="site-item-name">${escapeHtml(site.name)}</div>
-              <div class="site-item-domain">${escapeHtml(site.domain)}</div>
+              <div class="site-item-name">Todos os Sites</div>
+              <div class="site-item-domain">${state.sites.length} domínios juntos</div>
             </div>
           </div>
           <div class="site-item-meta">
-            <span class="site-views-pill">${fmt.format(site.total_views)}</span>
+            <span class="site-views-pill">${fmt.format(totalAllViews)}</span>
           </div>
         </button>
-      `;
-    })
-    .join("");
+      `
+      : "";
+
+  container.innerHTML =
+    allSidebarItem +
+    state.sites
+      .map((site) => {
+        const active = site.id === state.activeSiteId ? "active" : "";
+        return `
+          <button class="site-item ${active}" data-site-id="${site.id}">
+            <div class="site-item-left">
+              ${siteLogoHtml(site.domain)}
+              <div style="min-width:0;">
+                <div class="site-item-name">${escapeHtml(site.name)}</div>
+                <div class="site-item-domain">${escapeHtml(site.domain)}</div>
+              </div>
+            </div>
+            <div class="site-item-meta">
+              <span class="site-views-pill">${fmt.format(site.total_views)}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join("");
 
   container.querySelectorAll(".site-item").forEach((btn) => {
     btn.addEventListener("click", () => selectSite(btn.dataset.siteId));
@@ -211,18 +239,29 @@ function renderSidebarSites() {
 
   if (tabsBar) {
     tabsBar.style.display = "flex";
-    tabsBar.innerHTML = state.sites
-      .map((site) => {
-        const active = site.id === state.activeSiteId ? "active" : "";
-        return `
-          <button class="domain-tab-pill ${active}" data-site-id="${site.id}">
-            ${siteLogoHtml(site.domain)}
-            <span>${escapeHtml(site.domain)}</span>
-            <span class="domain-tab-count">${fmt.format(site.total_views)}</span>
+    const allPill =
+      state.sites.length > 1
+        ? `
+          <button class="domain-tab-pill ${state.activeSiteId === 0 ? "active" : ""}" data-site-id="0">
+            <span>🌐 Todos os Sites</span>
+            <span class="domain-tab-count">${fmt.format(totalAllViews)}</span>
           </button>
-        `;
-      })
-      .join("");
+        `
+        : "";
+    tabsBar.innerHTML =
+      allPill +
+      state.sites
+        .map((site) => {
+          const active = site.id === state.activeSiteId ? "active" : "";
+          return `
+            <button class="domain-tab-pill ${active}" data-site-id="${site.id}">
+              ${siteLogoHtml(site.domain)}
+              <span>${escapeHtml(site.domain)}</span>
+              <span class="domain-tab-count">${fmt.format(site.total_views)}</span>
+            </button>
+          `;
+        })
+        .join("");
 
     tabsBar.querySelectorAll(".domain-tab-pill").forEach((btn) => {
       btn.addEventListener("click", () => selectSite(btn.dataset.siteId));
@@ -1008,7 +1047,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Atualização silenciosa em tempo real a cada 15s (só quando não estiver rolando)
   state.refreshTimer = setInterval(() => {
     if (document.visibilityState === "visible" && !state.isTouching) {
-      if (state.activeSiteId) loadStats().catch(() => {});
+      if (state.activeSiteId !== null && state.activeSiteId !== undefined) loadStats().catch(() => {});
       loadNotifications(true).catch(() => {});
     }
   }, 15000);
