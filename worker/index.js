@@ -372,6 +372,17 @@ async function handleCollect(request, env) {
     domain = normalizeDomain(originHdr);
   }
 
+  // Ignora domínios de preview/staging (.pages.dev, .workers.dev, localhost)
+  if (
+    domain &&
+    (domain.endsWith(".pages.dev") ||
+      domain.endsWith(".workers.dev") ||
+      domain === "localhost" ||
+      domain === "127.0.0.1")
+  ) {
+    return jsonResponse({ ok: true, ignored: "preview-domain" });
+  }
+
   let isNewDomain = false;
   if (!site && domain) {
     site = await env.DB.prepare("SELECT * FROM sites WHERE domain = ?")
