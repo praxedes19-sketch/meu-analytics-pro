@@ -11,6 +11,10 @@ const state = {
   refreshTimer: null,
   lastNotifId: 0,
   notifSettings: null,
+  lastTrafficKey: "",
+  lastChannelsKey: "",
+  lastMapKey: "",
+  isTouching: false,
 };
 
 const fmt = new Intl.NumberFormat("pt-BR");
@@ -340,6 +344,10 @@ function renderRecentFeed(recent) {
 // ----------------------------- Gráficos ------------------------------------
 
 function renderTrafficChart(timeseries) {
+  const key = JSON.stringify(timeseries);
+  if (key === state.lastTrafficKey && state.trafficChart) return;
+  state.lastTrafficKey = key;
+
   const ctx = document.getElementById("trafficChart").getContext("2d");
   const labels = timeseries.map((t) => t.label);
   const pageviews = timeseries.map((t) => t.pageviews);
@@ -431,6 +439,10 @@ function renderTrafficChart(timeseries) {
 }
 
 function renderChannelsChart(categories) {
+  const key = JSON.stringify(categories);
+  if (key === state.lastChannelsKey && state.channelsChart) return;
+  state.lastChannelsKey = key;
+
   const ctx = document.getElementById("channelsChart").getContext("2d");
   if (state.channelsChart) {
     state.channelsChart.destroy();
@@ -487,6 +499,10 @@ function renderChannelsChart(categories) {
 }
 
 function renderWorldMap(countries) {
+  const key = JSON.stringify(countries.map((c) => [c.code, c.views]));
+  if (key === state.lastMapKey && state.worldMap) return;
+  state.lastMapKey = key;
+
   const mapEl = document.getElementById("worldMap");
   mapEl.innerHTML = "";
 
@@ -938,11 +954,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Atualização silenciosa em tempo real a cada 10s
+  // Evita qualquer re-renderização enquanto o usuário está arrastando o dedo na tela
+  window.addEventListener("touchstart", () => { state.isTouching = true; }, { passive: true });
+  window.addEventListener("touchend", () => {
+    setTimeout(() => { state.isTouching = false; }, 600);
+  }, { passive: true });
+
+  // Atualização silenciosa em tempo real a cada 15s (só quando não estiver rolando)
   state.refreshTimer = setInterval(() => {
-    if (document.visibilityState === "visible") {
+    if (document.visibilityState === "visible" && !state.isTouching) {
       if (state.activeSiteId) loadStats().catch(() => {});
       loadNotifications(true).catch(() => {});
     }
-  }, 10000);
+  }, 15000);
 });
