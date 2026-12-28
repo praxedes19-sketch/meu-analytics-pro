@@ -124,13 +124,15 @@ async function loadSites(selectId = null) {
     document.getElementById("headerSiteName").textContent = "Nenhum site cadastrado";
     document.getElementById("headerSiteDomain").style.display = "none";
     document.getElementById("liveBadge").style.display = "none";
-    document.getElementById("btnOpenInstall").style.display = "none";
+    const resetEl = document.getElementById("btnResetCurrentSite");
+    if (resetEl) resetEl.style.display = "none";
     return;
   }
 
   document.getElementById("emptyState").style.display = "none";
   document.getElementById("dashboardContent").style.display = "block";
-  document.getElementById("btnOpenInstall").style.display = "inline-block";
+  const resetEl = document.getElementById("btnResetCurrentSite");
+  if (resetEl) resetEl.style.display = "inline-block";
 
   if (selectId && state.sites.some((s) => s.id === selectId)) {
     state.activeSiteId = selectId;
@@ -241,20 +243,6 @@ function renderDashboard(data) {
   liveEl.style.display = "inline-flex";
   document.getElementById("activeNowCount").textContent = fmt.format(kpis.active_now);
 
-  // Banner de simulação
-  const clearBtn = document.getElementById("btnClearSim");
-  const pill = document.getElementById("simStatusPill");
-  const hint = document.getElementById("simHintText");
-  if (kpis.simulated_count > 0) {
-    clearBtn.style.display = "inline-block";
-    pill.textContent = `${fmt.format(kpis.simulated_count)} acessos de demonstração ativos`;
-    hint.textContent = "Marque 'Só reais' no topo ou clique em 'Limpar Demo' quando quiser ver apenas visitas reais.";
-  } else {
-    clearBtn.style.display = "none";
-    pill.textContent = "Somente tráfego real";
-    hint.textContent = "Instale a tag no seu site ou clique em 'Simular Tráfego (Demo)' para testar os gráficos.";
-  }
-
   // KPIs
   document.getElementById("kpiPageviews").textContent = fmt.format(kpis.pageviews);
   document.getElementById("kpiVisitors").textContent = fmt.format(kpis.unique_visitors);
@@ -348,9 +336,6 @@ function renderDashboard(data) {
   );
 
   renderRecentFeed(data.recent);
-
-  // Atualiza snippet de instalação
-  updateInstallModal(site);
 }
 
 function renderRankList(containerId, items, emptyText) {
@@ -647,28 +632,31 @@ function updateInstallModal(site) {
 // ----------------------------- Eventos -------------------------------------
 
 function bindEvents() {
-  // Abrir modais
-  ["btnOpenAddSite", "btnAddSiteTop", "btnEmptyAdd"].forEach((id) => {
-    document.getElementById(id).addEventListener("click", () => {
+  // Abrir modal de adicionar site
+  ["btnOpenAddSite", "btnEmptyAdd"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("click", () => {
       document.getElementById("formAddSite").reset();
       openModal("modalAddSite");
       setTimeout(() => document.getElementById("inputSiteName").focus(), 50);
     });
   });
 
-  document.getElementById("btnOpenInstall").addEventListener("click", () => openModal("modalInstall"));
-  document.getElementById("btnOpenApkInfo").addEventListener("click", () => openModal("modalApkInfo"));
-  document.getElementById("btnShutdownApp").addEventListener("click", async () => {
-    if (!confirm("Deseja encerrar o servidor em segundo plano do MeuAnalytics Pro?")) return;
-    try {
-      await apiFetch("/api/shutdown", { method: "POST" });
-      showToast("Servidor encerrado. Você já pode fechar esta janela.");
-      clearInterval(state.refreshTimer);
-      setTimeout(() => window.close(), 700);
-    } catch {
-      showToast("Servidor encerrado.");
-    }
-  });
+  const shutdownBtn = document.getElementById("btnShutdownApp");
+  if (shutdownBtn) {
+    shutdownBtn.addEventListener("click", async () => {
+      if (!confirm("Deseja encerrar o servidor em segundo plano do MeuAnalytics Pro?")) return;
+      try {
+        await apiFetch("/api/shutdown", { method: "POST" });
+        showToast("Servidor encerrado. Você já pode fechar esta janela.");
+        clearInterval(state.refreshTimer);
+        setTimeout(() => window.close(), 700);
+      } catch {
+        showToast("Servidor encerrado.");
+      }
+    });
+  }
 
   // Fechar modais
   document.querySelectorAll("[data-close]").forEach((btn) => {
@@ -743,12 +731,6 @@ function bindEvents() {
     });
   });
 
-  // Toggle apenas reais
-  document.getElementById("toggleOnlyReal").addEventListener("change", (e) => {
-    state.includeSimulated = !e.target.checked;
-    loadStats();
-  });
-
   // Cadastrar site
   document.getElementById("formAddSite").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -762,20 +744,8 @@ function bindEvents() {
       closeModal("modalAddSite");
       showToast(`Site "${created.domain}" cadastrado!`);
       await loadSites(created.id);
-      openModal("modalInstall");
     } catch (err) {
       showToast(err.message);
-    }
-  });
-
-  // Copiar snippet
-  document.getElementById("btnCopySnippet").addEventListener("click", async () => {
-    const code = document.getElementById("installSnippetCode").textContent;
-    try {
-      await navigator.clipboard.writeText(code);
-      showToast("Código copiado! Cole dentro do <head> do seu site.");
-    } catch {
-      showToast("Selecione e copie o código manualmente.");
     }
   });
 
@@ -788,7 +758,6 @@ function bindEvents() {
       if (!confirm(`Deseja zerar todo o histórico de visitas de "${site.domain}"?`)) return;
       try {
         await apiFetch(`/api/sites/${site.id}/reset`, { method: "DELETE" });
-        closeModal("modalInstall");
         state.lastTrafficKey = "";
         state.lastChannelsKey = "";
         state.lastMapKey = "";
@@ -799,74 +768,6 @@ function bindEvents() {
       }
     });
   }
-
-  // Excluir site
-  document.getElementById("btnDeleteCurrentSite").addEventListener("click", async () => {
-    const site = state.sites.find((s) => s.id === state.activeSiteId);
-    if (!site) return;
-    if (!confirm(`Tem certeza que deseja excluir "${site.domain}" e todo o histórico dele?`)) return;
-    try {
-      await apiFetch(`/api/sites/${site.id}`, { method: "DELETE" });
-      closeModal("modalInstall");
-      showToast(`Site "${site.domain}" removido.`);
-      await loadSites();
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
-  // Simular tráfego demo
-  document.getElementById("btnSimulate").addEventListener("click", async () => {
-    if (!state.activeSiteId) return;
-    try {
-      const res = await apiFetch(`/api/sites/${state.activeSiteId}/simulate`, {
-        method: "POST",
-        body: JSON.stringify({ count: 220, days: 30 }),
-      });
-      showToast(`${res.inserted} acessos de demonstração gerados!`);
-      await loadSites(state.activeSiteId);
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
-  // Limpar demo
-  document.getElementById("btnClearSim").addEventListener("click", async () => {
-    if (!state.activeSiteId) return;
-    try {
-      const res = await apiFetch(`/api/sites/${state.activeSiteId}/simulated`, {
-        method: "DELETE",
-      });
-      showToast(`${res.deleted} acessos de demonstração removidos.`);
-      await loadSites(state.activeSiteId);
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
-  // Testar 1 visita real agora
-  document.getElementById("btnSendRealPing").addEventListener("click", async () => {
-    const site = state.sites.find((s) => s.id === state.activeSiteId);
-    if (!site) return;
-    try {
-      await apiFetch("/api/collect", {
-        method: "POST",
-        body: JSON.stringify({
-          site_key: site.site_key,
-          domain: site.domain,
-          url: `https://${site.domain}/?q=teste+real`,
-          title: `${site.name} — Visita Real`,
-          referrer: "https://www.google.com/",
-          screen_width: window.innerWidth,
-        }),
-      });
-      showToast("1 visita real registrada com sucesso!");
-      await loadSites(state.activeSiteId);
-      await loadNotifications(true);
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
 
   // Botão Sininho / Notificações (ao abrir, já zera o contador vermelho automaticamente)
   const bellBtn = document.getElementById("btnOpenNotifications");

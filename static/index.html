@@ -55,9 +55,6 @@
       </div>
 
       <div class="sidebar-footer">
-        <button class="btn-ghost-full" id="btnOpenApkInfo">
-          <span>📱</span> Futuro APK &amp; Servidor
-        </button>
         <button class="btn-ghost-full" id="btnShutdownApp" style="color:#fda4af; border-color: rgba(244,63,94,0.28);">
           <span>⏻</span> Encerrar Servidor
         </button>
@@ -99,11 +96,6 @@
             <button class="period-btn" data-period="all">Tudo</button>
           </div>
 
-          <label class="toggle-real" title="Oculta acessos de teste e exibe somente visitas reais">
-            <input type="checkbox" id="toggleOnlyReal" />
-            <span>Só reais</span>
-          </label>
-
           <a class="btn-update-pill" id="btnAppUpdate" style="display:none;" target="_blank" rel="noopener">
             🚀 Nova atualização
           </a>
@@ -113,10 +105,9 @@
             <span class="bell-badge" id="bellBadge" style="display:none;">0</span>
           </button>
 
-          <button class="btn-secondary" id="btnOpenInstall" style="display:none;">
-            &lt;/&gt; Instalar Tag
+          <button class="btn-danger-outline" id="btnResetCurrentSite" style="display:none;" title="Zerar histórico de visitas deste domínio">
+            🗑 Zerar Histórico
           </button>
-          <button class="btn-primary" id="btnAddSiteTop">+ Novo Site</button>
         </div>
       </header>
 
@@ -138,27 +129,6 @@
 
       <!-- DASHBOARD ATIVO -->
       <div id="dashboardContent" style="display:none;">
-        <!-- BANNER DE TESTE / AÇÕES RÁPIDAS -->
-        <div class="quick-bar" id="simBanner">
-          <div class="quick-bar-info">
-            <span class="pill-info" id="simStatusPill">Pronto para receber tráfego real</span>
-            <span class="muted" id="simHintText">
-              Quer ver os gráficos e o mapa em ação agora? Gere dados de teste (separados dos dados reais).
-            </span>
-          </div>
-          <div class="quick-bar-actions">
-            <button class="btn-mini" id="btnSendRealPing" title="Dispara 1 visita real agora usando /api/collect">
-              ⚡ Testar 1 Visita Real
-            </button>
-            <button class="btn-mini btn-accent" id="btnSimulate">
-              ✨ Simular Tráfego (Demo)
-            </button>
-            <button class="btn-mini btn-danger" id="btnClearSim" style="display:none;">
-              🗑 Limpar Demo
-            </button>
-          </div>
-        </div>
-
         <!-- KPI CARDS -->
         <section class="kpi-grid">
           <article class="kpi-card">
@@ -347,68 +317,6 @@
           <button type="submit" class="btn-primary">Cadastrar Domínio</button>
         </div>
       </form>
-    </div>
-  </div>
-
-  <!-- MODAL: INSTALAR TAG NO SITE -->
-  <div class="modal-backdrop" id="modalInstall">
-    <div class="modal modal-lg">
-      <div class="modal-header">
-        <h3>Instalar Rastreamento Real</h3>
-        <button class="modal-close" data-close="modalInstall">✕</button>
-      </div>
-      <p class="modal-desc">
-        Cole esta única linha dentro da tag <code>&lt;head&gt;</code> do seu site
-        (<strong id="installDomainLabel"></strong>). Ela pesa menos de 2 KB, não usa cookies e funciona em HTML, WordPress, React ou Next.js.
-      </p>
-
-      <div class="code-box">
-        <pre><code id="installSnippetCode"></code></pre>
-        <button class="btn-copy" id="btnCopySnippet">Copiar Código</button>
-      </div>
-
-      <div class="info-callout">
-        <strong>✨ Tag Universal com Detecção Automática de Domínio:</strong>
-        <p id="installCalloutText">
-          Esta única linha funciona para <strong>todos os seus sites</strong> (como <code>radio80s90s.com</code>, <code>technoradio24.com</code> e qualquer domínio novo). Assim que o site receber a primeira visita, o domínio aparece automaticamente na barra lateral — sem precisar cadastrar nem trocar o código!
-        </p>
-      </div>
-
-      <div class="modal-footer">
-        <button type="button" class="btn-secondary" id="btnResetCurrentSite">🗑 Zerar Histórico</button>
-        <button type="button" class="btn-danger-outline" id="btnDeleteCurrentSite">Excluir este site</button>
-        <button type="button" class="btn-primary" data-close="modalInstall">Entendi</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: FUTURO APK & SERVIDOR -->
-  <div class="modal-backdrop" id="modalApkInfo">
-    <div class="modal modal-lg">
-      <div class="modal-header">
-        <h3>📱 Preparado para Virar APK Android</h3>
-        <button class="modal-close" data-close="modalApkInfo">✕</button>
-      </div>
-      <p class="modal-desc">
-        O <strong>MeuAnalytics Pro</strong> já foi construído com arquitetura <strong>API-First + PWA Responsivo</strong>, pronto para o seu próximo passo no celular:
-      </p>
-      <ul class="apk-steps">
-        <li>
-          <strong>1. Backend Centralizado em Python (FastAPI):</strong>
-          Todos os dados ficam na API JSON (<code>/api/sites</code> e <code>/api/sites/{id}/stats</code>). O computador e o celular leem exatamente os mesmos números em tempo real.
-        </li>
-        <li>
-          <strong>2. Layout Mobile + Manifest PWA já incluídos:</strong>
-          A interface já se adapta automaticamente a telas de smartphone e possui <code>manifest.json</code> para modo aplicativo em tela cheia.
-        </li>
-        <li>
-          <strong>3. Como gerar o APK futuramente:</strong>
-          Quando hospedar o backend online (HTTPS), podemos empacotar esta interface em um <strong>APK Android nativo</strong> em minutos usando <strong>Capacitor</strong> ou <strong>TWA (Bubblewrap)</strong> — ou conectar um app Flutter/Kivy diretamente à mesma API Python.
-        </li>
-      </ul>
-      <div class="modal-footer">
-        <button type="button" class="btn-primary" data-close="modalApkInfo">Fechar</button>
-      </div>
     </div>
   </div>
 
