@@ -64,6 +64,7 @@ function jsonResponse(data, status = 200) {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
       ...CORS_HEADERS,
     },
   });
@@ -1363,12 +1364,12 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
-    // 1. Tracker Universal
+    // 1. Tracker Universal (sem cache para refletir melhorias na hora)
     if (pathname === "/tracker.js") {
       return new Response(TRACKER_JS, {
         headers: {
           "Content-Type": "application/javascript; charset=utf-8",
-          "Cache-Control": "public, max-age=60",
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
           ...CORS_HEADERS,
         },
       });
@@ -1460,14 +1461,23 @@ export default {
       return handleClearSimulated(Number(clearSimMatch[1]), env);
     }
 
-    // 5. Frontend Estático (compatível com /static/* do modo Python local)
+    // 6. Frontend Estático (sem cache preso para atualizar instantaneamente no PC e APK)
     if (env.ASSETS) {
+      let assetResp;
       if (pathname.startsWith("/static/")) {
         const assetUrl = new URL(request.url);
         assetUrl.pathname = pathname.slice("/static".length);
-        return env.ASSETS.fetch(new Request(assetUrl.toString(), request));
+        assetResp = await env.ASSETS.fetch(new Request(assetUrl.toString(), request));
+      } else {
+        assetResp = await env.ASSETS.fetch(request);
       }
-      return env.ASSETS.fetch(request);
+      const newHeaders = new Headers(assetResp.headers);
+      newHeaders.set("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0");
+      return new Response(assetResp.body, {
+        status: assetResp.status,
+        statusText: assetResp.statusText,
+        headers: newHeaders,
+      });
     }
 
     return jsonResponse({ detail: "Rota não encontrada." }, 404);
