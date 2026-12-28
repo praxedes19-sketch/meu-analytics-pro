@@ -302,6 +302,12 @@ function renderDashboard(data) {
     document.getElementById("kpiTopCountrySub").textContent = "Aguardando acessos";
   }
 
+  // Mini gráficos SVG dentro dos 4 cards KPI
+  renderKpiSparkline("sparkPageviews", data.timeseries.map((t) => t.pageviews), "#6366f1", "gradPv");
+  renderKpiSparkline("sparkVisitors", data.timeseries.map((t) => t.visitors), "#06b6d4", "gradUv");
+  renderKpiSparkline("sparkSearches", data.timeseries.map((t) => t.searches), "#10b981", "gradSr");
+  renderKpiCountryBars("sparkCountries", data.countries);
+
   // Gráficos & Mapas
   renderTrafficChart(data.timeseries);
   renderWorldMap(data.countries);
@@ -438,6 +444,86 @@ function renderRecentFeed(recent) {
       `;
     })
     .join("");
+}
+
+// ----------------------------- Mini Sparklines KPI -------------------------
+
+function renderKpiSparkline(containerId, rawValues, color, gradId) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+
+  // Garante pelo menos 6 pontos para uma curva bonita mesmo em modo Ao Vivo
+  let values = Array.isArray(rawValues) && rawValues.length ? rawValues.slice(-14) : [0];
+  if (values.length === 1) {
+    const v = values[0];
+    values = v > 0 ? [0, v * 0.35, v * 0.25, v * 0.7, v * 0.6, v] : [0, 0, 0, 0, 0, 0];
+  } else if (values.length < 4) {
+    while (values.length < 4) values.unshift(0);
+  }
+
+  const W = 140;
+  const H = 44;
+  const padY = 5;
+  const maxVal = Math.max(...values, 1);
+  const stepX = W / (values.length - 1);
+
+  const pts = values.map((v, i) => ({
+    x: Math.round(i * stepX * 10) / 10,
+    y: Math.round((H - padY - (v / maxVal) * (H - padY * 2)) * 10) / 10,
+  }));
+
+  // Curva suave (Catmull / quadratic midpoint)
+  let linePath = `M ${pts[0].x} ${pts[0].y}`;
+  for (let i = 1; i < pts.length; i++) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const cx = Math.round(((prev.x + curr.x) / 2) * 10) / 10;
+    linePath += ` Q ${prev.x} ${prev.y}, ${cx} ${Math.round(((prev.y + curr.y) / 2) * 10) / 10}`;
+  }
+  const last = pts[pts.length - 1];
+  linePath += ` T ${last.x} ${last.y}`;
+
+  const areaPath = `${linePath} L ${W} ${H} L 0 ${H} Z`;
+  const hasActivity = values.some((v) => v > 0);
+
+  el.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${color}" stop-opacity="${hasActivity ? "0.42" : "0.14"}"/>
+          <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path d="${areaPath}" fill="url(#${gradId})" />
+      <path d="${linePath}" fill="none" stroke="${color}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="${hasActivity ? "1" : "0.4"}" />
+      ${hasActivity ? `<circle cx="${last.x}" cy="${last.y}" r="3.5" fill="${color}" stroke="#070b14" stroke-width="1.5" />` : ""}
+    </svg>
+  `;
+}
+
+function renderKpiCountryBars(containerId, countries) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  if (!countries || !countries.length) {
+    el.innerHTML = `<div class="kpi-cbar-track"><div class="kpi-cbar-seg" style="width:100%; background:rgba(148,163,184,0.16);"></div></div>`;
+    return;
+  }
+  const palette = ["#f59e0b", "#6366f1", "#06b6d4", "#10b981"];
+  const top = countries.slice(0, 3);
+  const segs = top
+    .map(
+      (c, i) =>
+        `<div class="kpi-cbar-seg" style="width:${Math.max(8, c.percent)}%; background:${palette[i]};" title="${escapeHtml(c.name)}: ${c.percent}%"></div>`
+    )
+    .join("");
+  const legend = top
+    .map((c) => `<span>${c.flag} ${c.percent}%</span>`)
+    .join("");
+
+  el.innerHTML = `
+    <div class="kpi-cbar-track">${segs}</div>
+    <div class="kpi-cbar-legend">${legend}</div>
+  `;
 }
 
 // ----------------------------- Gráficos ------------------------------------

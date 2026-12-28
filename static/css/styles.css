@@ -638,11 +638,71 @@ body {
   font-size: 30px;
   font-weight: 800;
   letter-spacing: -0.03em;
-  margin-bottom: 10px;
+  margin-bottom: 0;
+  line-height: 1.05;
+}
+
+.kpi-main-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  min-height: 48px;
+}
+
+.kpi-spark {
+  flex: 1;
+  max-width: 150px;
+  height: 46px;
+}
+
+.kpi-spark svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  display: block;
+}
+
+.kpi-card-indigo { border-top: 2px solid rgba(99, 102, 241, 0.55); }
+.kpi-card-cyan { border-top: 2px solid rgba(6, 182, 212, 0.55); }
+.kpi-card-emerald { border-top: 2px solid rgba(16, 185, 129, 0.55); }
+.kpi-card-amber { border-top: 2px solid rgba(245, 158, 11, 0.55); }
+
+.kpi-country-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 8px 0 10px;
+}
+
+.kpi-cbar-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+  display: flex;
+  gap: 2px;
+}
+
+.kpi-cbar-seg {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.kpi-cbar-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
 .kpi-value-country {
-  font-size: 22px;
+  font-size: 21px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

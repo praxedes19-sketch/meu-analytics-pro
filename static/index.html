@@ -131,48 +131,58 @@
       <div id="dashboardContent" style="display:none;">
         <!-- KPI CARDS -->
         <section class="kpi-grid">
-          <article class="kpi-card">
+          <article class="kpi-card kpi-card-indigo">
             <div class="kpi-top">
               <span class="kpi-label">Visualizações Totais</span>
               <span class="kpi-icon kpi-indigo">👁</span>
             </div>
-            <div class="kpi-value" id="kpiPageviews">0</div>
+            <div class="kpi-main-row">
+              <div class="kpi-value" id="kpiPageviews">0</div>
+              <div class="kpi-spark" id="sparkPageviews"></div>
+            </div>
             <div class="kpi-foot">
               <span class="trend-badge" id="trendPageviews">0%</span>
               <span class="muted">vs período anterior</span>
             </div>
           </article>
 
-          <article class="kpi-card">
+          <article class="kpi-card kpi-card-cyan">
             <div class="kpi-top">
               <span class="kpi-label">Visitantes Únicos</span>
               <span class="kpi-icon kpi-cyan">👤</span>
             </div>
-            <div class="kpi-value" id="kpiVisitors">0</div>
+            <div class="kpi-main-row">
+              <div class="kpi-value" id="kpiVisitors">0</div>
+              <div class="kpi-spark" id="sparkVisitors"></div>
+            </div>
             <div class="kpi-foot">
               <span class="trend-badge" id="trendVisitors">0%</span>
               <span class="muted" id="kpiPagesPerSession">0 págs/sessão</span>
             </div>
           </article>
 
-          <article class="kpi-card">
+          <article class="kpi-card kpi-card-emerald">
             <div class="kpi-top">
               <span class="kpi-label">Volume de Buscas</span>
               <span class="kpi-icon kpi-emerald">🔍</span>
             </div>
-            <div class="kpi-value" id="kpiSearches">0</div>
+            <div class="kpi-main-row">
+              <div class="kpi-value" id="kpiSearches">0</div>
+              <div class="kpi-spark" id="sparkSearches"></div>
+            </div>
             <div class="kpi-foot">
               <span class="trend-badge" id="trendSearches">0%</span>
               <span class="muted" id="kpiSearchShare">0% do tráfego</span>
             </div>
           </article>
 
-          <article class="kpi-card">
+          <article class="kpi-card kpi-card-amber">
             <div class="kpi-top">
               <span class="kpi-label">Principal País</span>
               <span class="kpi-icon kpi-amber">🌍</span>
             </div>
             <div class="kpi-value kpi-value-country" id="kpiTopCountry">—</div>
+            <div class="kpi-country-bars" id="sparkCountries"></div>
             <div class="kpi-foot">
               <span class="muted" id="kpiTopCountrySub">Aguardando acessos</span>
             </div>
