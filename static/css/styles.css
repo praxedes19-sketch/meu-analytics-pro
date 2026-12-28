@@ -1311,7 +1311,7 @@ body {
   .sidebar {
     position: fixed;
     left: -290px;
-    z-index: 40;
+    z-index: 45;
     transition: left 0.22s ease;
     backdrop-filter: none;
     background: #090e1a;
