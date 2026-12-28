@@ -26,6 +26,8 @@
   <div class="bg-glow bg-glow-1"></div>
   <div class="bg-glow bg-glow-2"></div>
 
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
   <div class="app-shell">
     <!-- SIDEBAR -->
     <aside class="sidebar" id="sidebar">
@@ -36,10 +38,11 @@
             <path d="M7 14l4-4 3 3 6-7" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </div>
-        <div>
+        <div style="flex:1; min-width:0;">
           <div class="brand-title">MeuAnalytics <span class="badge-pro">PRO</span></div>
           <div class="brand-sub">Seu Google Analytics Pessoal</div>
         </div>
+        <button class="btn-close-sidebar" id="btnCloseSidebar" aria-label="Fechar menu">✕</button>
       </div>
 
       <div class="sidebar-section">

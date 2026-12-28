@@ -29,12 +29,44 @@ function showToast(message) {
   el._t = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
-function openModal(id) {
-  document.getElementById(id).classList.add("open");
+function openSidebar() {
+  const sb = document.getElementById("sidebar");
+  const bd = document.getElementById("sidebarBackdrop");
+  if (!sb || sb.classList.contains("open")) return;
+  sb.classList.add("open");
+  if (bd) bd.classList.add("open");
+  try {
+    history.pushState({ uiLayer: "sidebar" }, "");
+  } catch {}
 }
 
-function closeModal(id) {
-  document.getElementById(id).classList.remove("open");
+function closeSidebar(fromPopstate = false) {
+  const sb = document.getElementById("sidebar");
+  const bd = document.getElementById("sidebarBackdrop");
+  if (!sb || !sb.classList.contains("open")) return;
+  sb.classList.remove("open");
+  if (bd) bd.classList.remove("open");
+  if (!fromPopstate && history.state && history.state.uiLayer === "sidebar") {
+    try { history.back(); } catch {}
+  }
+}
+
+function openModal(id) {
+  const el = document.getElementById(id);
+  if (!el || el.classList.contains("open")) return;
+  el.classList.add("open");
+  try {
+    history.pushState({ uiLayer: "modal", id }, "");
+  } catch {}
+}
+
+function closeModal(id, fromPopstate = false) {
+  const el = document.getElementById(id);
+  if (!el || !el.classList.contains("open")) return;
+  el.classList.remove("open");
+  if (!fromPopstate && history.state && history.state.uiLayer === "modal" && history.state.id === id) {
+    try { history.back(); } catch {}
+  }
 }
 
 function escapeHtml(str) {
@@ -148,7 +180,7 @@ function renderSidebarSites() {
     state.lastMapKey = "";
     renderSidebarSites();
     loadStats();
-    document.getElementById("sidebar").classList.remove("open");
+    closeSidebar();
   };
 
   container.innerHTML = state.sites
@@ -648,9 +680,47 @@ function bindEvents() {
     });
   });
 
-  // Menu mobile
+  // Menu mobile: abrir, botão X, tocar fora, arrastar para a esquerda e botão Voltar do Android
   document.getElementById("btnToggleMenu").addEventListener("click", () => {
-    document.getElementById("sidebar").classList.toggle("open");
+    const sb = document.getElementById("sidebar");
+    if (sb.classList.contains("open")) closeSidebar();
+    else openSidebar();
+  });
+
+  const closeSbBtn = document.getElementById("btnCloseSidebar");
+  if (closeSbBtn) closeSbBtn.addEventListener("click", () => closeSidebar());
+
+  const sbBackdrop = document.getElementById("sidebarBackdrop");
+  if (sbBackdrop) sbBackdrop.addEventListener("click", () => closeSidebar());
+
+  // Gesto de arrastar para a esquerda (swipe left) para fechar o menu lateral
+  const sbEl = document.getElementById("sidebar");
+  let sbTouchStartX = 0;
+  let sbTouchStartY = 0;
+  sbEl.addEventListener("touchstart", (e) => {
+    if (!e.touches || !e.touches.length) return;
+    sbTouchStartX = e.touches[0].clientX;
+    sbTouchStartY = e.touches[0].clientY;
+  }, { passive: true });
+  sbEl.addEventListener("touchend", (e) => {
+    if (!sbEl.classList.contains("open") || !e.changedTouches || !e.changedTouches.length) return;
+    const dx = e.changedTouches[0].clientX - sbTouchStartX;
+    const dy = Math.abs(e.changedTouches[0].clientY - sbTouchStartY);
+    if (dx < -45 && dy < 80) {
+      closeSidebar();
+    }
+  }, { passive: true });
+
+  // Botão Voltar do Android fecha primeiro o menu lateral ou modal aberto antes de sair do app
+  window.addEventListener("popstate", () => {
+    const sb = document.getElementById("sidebar");
+    if (sb && sb.classList.contains("open")) {
+      closeSidebar(true);
+      return;
+    }
+    document.querySelectorAll(".modal-backdrop.open").forEach((m) => {
+      closeModal(m.id, true);
+    });
   });
 
   // Período (salva no localStorage também)
