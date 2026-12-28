@@ -779,6 +779,27 @@ function bindEvents() {
     }
   });
 
+  // Zerar histórico de visitas do site (limpa testes antigos)
+  const resetBtn = document.getElementById("btnResetCurrentSite");
+  if (resetBtn) {
+    resetBtn.addEventListener("click", async () => {
+      const site = state.sites.find((s) => s.id === state.activeSiteId);
+      if (!site) return;
+      if (!confirm(`Deseja zerar todo o histórico de visitas de "${site.domain}"?`)) return;
+      try {
+        await apiFetch(`/api/sites/${site.id}/reset`, { method: "DELETE" });
+        closeModal("modalInstall");
+        state.lastTrafficKey = "";
+        state.lastChannelsKey = "";
+        state.lastMapKey = "";
+        showToast(`Histórico de "${site.domain}" zerado!`);
+        await loadSites(site.id);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
   // Excluir site
   document.getElementById("btnDeleteCurrentSite").addEventListener("click", async () => {
     const site = state.sites.find((s) => s.id === state.activeSiteId);

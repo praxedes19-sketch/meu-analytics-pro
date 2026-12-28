@@ -266,12 +266,30 @@ const TRACKER_JS = `/* Meu Analytics Pro — Tag Universal (Auto-Domínio, Zero 
     }
 
     var lastPath = "";
+    var heartbeatUrl = endpoint.replace(/\/api\/collect$/, "/api/heartbeat");
+
+    function postBeacon(targetUrl, obj) {
+      var data = JSON.stringify(obj);
+      if (navigator.sendBeacon) {
+        var blob = new Blob([data], { type: "text/plain;charset=UTF-8" });
+        navigator.sendBeacon(targetUrl, blob);
+      } else {
+        fetch(targetUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=UTF-8" },
+          body: data,
+          keepalive: true,
+          mode: "cors"
+        }).catch(function () {});
+      }
+    }
+
     function sendHit(customUrl) {
       var url = customUrl || window.location.href;
       if (url === lastPath) return;
       lastPath = url;
 
-      var payload = JSON.stringify({
+      postBeacon(endpoint, {
         site_key: siteKey,
         domain: domain,
         url: url,
@@ -280,22 +298,30 @@ const TRACKER_JS = `/* Meu Analytics Pro — Tag Universal (Auto-Domínio, Zero 
         session_id: sessionId,
         screen_width: window.innerWidth || 0
       });
-
-      if (navigator.sendBeacon) {
-        var blob = new Blob([payload], { type: "text/plain;charset=UTF-8" });
-        navigator.sendBeacon(endpoint, blob);
-      } else {
-        fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain;charset=UTF-8" },
-          body: payload,
-          keepalive: true,
-          mode: "cors"
-        }).catch(function () {});
-      }
     }
 
     sendHit();
+
+    // Heartbeat a cada 30s enquanto o visitante permanece no site
+    setInterval(function () {
+      postBeacon(heartbeatUrl, {
+        session_id: sessionId,
+        domain: domain,
+        url: window.location.href,
+        action: "ping"
+      });
+    }, 30000);
+
+    // Avisa na hora que o visitante fechar a aba ou sair do site
+    function sendLeave() {
+      postBeacon(heartbeatUrl, {
+        session_id: sessionId,
+        domain: domain,
+        action: "leave"
+      });
+    }
+    window.addEventListener("pagehide", sendLeave);
+    window.addEventListener("beforeunload", sendLeave);
 
     var origPush = history.pushState;
     if (origPush) {
@@ -419,6 +445,31 @@ async function handleCollect(request, env) {
       browser,
       os,
       Math.max(0, parseInt(payload.screen_width || 0, 10) || 0),
+      nowIso
+    )
+    .run();
+
+  await env.DB.prepare(
+    `INSERT INTO live_sessions (
+      session_id, site_id, visitor_hash, path, source, source_category,
+      country_code, country_name, city, device_type, browser, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(session_id) DO UPDATE SET
+      path=excluded.path,
+      last_seen_at=excluded.last_seen_at`
+  )
+    .bind(
+      sessionId,
+      site.id,
+      visitorHash,
+      path,
+      source,
+      category,
+      countryCode,
+      countryName,
+      city,
+      device,
+      browser,
       nowIso
     )
     .run();
@@ -889,9 +940,45 @@ async function runScheduledChecks(env) {
   }
 }
 
+async function handleHeartbeat(request, env) {
+  let payload;
+  try {
+    payload = JSON.parse(await request.text());
+  } catch {
+    return jsonResponse({ ok: false }, 400);
+  }
+  const sessionId = String(payload.session_id || "").trim().slice(0, 48);
+  if (!sessionId) return jsonResponse({ ok: false }, 400);
+
+  if (payload.action === "leave") {
+    await env.DB.prepare("DELETE FROM live_sessions WHERE session_id = ?")
+      .bind(sessionId)
+      .run();
+    return jsonResponse({ ok: true, action: "left" });
+  }
+
+  const nowIso = utcNowIso();
+  const path = extractPath(payload.url || "/");
+  await env.DB.prepare(
+    "UPDATE live_sessions SET last_seen_at = ?, path = ? WHERE session_id = ?"
+  )
+    .bind(nowIso, path, sessionId)
+    .run();
+  return jsonResponse({ ok: true, action: "ping" });
+}
+
+async function handleResetSiteData(siteId, env) {
+  await Promise.all([
+    env.DB.prepare("DELETE FROM pageviews WHERE site_id = ?").bind(siteId).run(),
+    env.DB.prepare("DELETE FROM live_sessions WHERE site_id = ?").bind(siteId).run(),
+    env.DB.prepare("DELETE FROM notifications WHERE site_id = ?").bind(siteId).run(),
+  ]);
+  return jsonResponse({ ok: true });
+}
+
 async function handleListSites(env) {
   const now = Date.now();
-  const fiveMinAgo = utcNowIso(new Date(now - 5 * 60 * 1000));
+  const liveCutoff = utcNowIso(new Date(now - 75 * 1000));
   const dayAgo = utcNowIso(new Date(now - 24 * 60 * 60 * 1000));
 
   const { results } = await env.DB.prepare(
@@ -899,11 +986,11 @@ async function handleListSites(env) {
       s.id, s.name, s.domain, s.site_key, s.created_at,
       (SELECT COUNT(*) FROM pageviews p WHERE p.site_id = s.id) AS total_views,
       (SELECT COUNT(*) FROM pageviews p WHERE p.site_id = s.id AND p.created_at >= ?) AS views_24h,
-      (SELECT COUNT(DISTINCT p.visitor_hash) FROM pageviews p WHERE p.site_id = s.id AND p.created_at >= ?) AS active_now
+      (SELECT COUNT(*) FROM live_sessions l WHERE l.site_id = s.id AND l.last_seen_at >= ?) AS active_now
     FROM sites s
     ORDER BY total_views DESC, s.created_at DESC`
   )
-    .bind(dayAgo, fiveMinAgo)
+    .bind(dayAgo, liveCutoff)
     .all();
 
   return jsonResponse(results || []);
@@ -974,6 +1061,138 @@ async function handleSiteStats(siteId, url, env) {
   if (!site) return jsonResponse({ detail: "Site não encontrado." }, 404);
 
   const nowMs = Date.now();
+  const liveCutoff = utcNowIso(new Date(nowMs - 75 * 1000));
+
+  // MODO AO VIVO: exibe somente quem está conectado no site AGORA (some assim que sai)
+  if (period === "live") {
+    const { results: liveRows } = await env.DB.prepare(
+      "SELECT * FROM live_sessions WHERE site_id = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC"
+    )
+      .bind(siteId, liveCutoff)
+      .all();
+
+    const rows = liveRows || [];
+    const total = rows.length;
+    const pct = (v) => (total > 0 ? Math.round((v / total) * 1000) / 10 : 0);
+
+    const groupBy = (keyFn, mapFn) => {
+      const m = new Map();
+      for (const r of rows) {
+        const k = keyFn(r);
+        if (!m.has(k)) m.set(k, { sample: r, count: 0 });
+        m.get(k).count += 1;
+      }
+      return Array.from(m.values())
+        .sort((a, b) => b.count - a.count)
+        .map(({ sample, count }) => mapFn(sample, count));
+    };
+
+    const countries = groupBy(
+      (r) => r.country_code,
+      (r, count) => ({
+        code: r.country_code,
+        name: r.country_name,
+        flag: countryCodeToFlag(r.country_code),
+        views: count,
+        visitors: count,
+        percent: pct(count),
+      })
+    );
+
+    const sources = groupBy(
+      (r) => `${r.source}|${r.source_category}`,
+      (r, count) => ({
+        source: r.source,
+        category: r.source_category,
+        views: count,
+        visitors: count,
+        percent: pct(count),
+      })
+    );
+
+    const catLabels = {
+      search: "Buscas Orgânicas",
+      direct: "Acesso Direto",
+      social: "Redes Sociais",
+      referral: "Referências",
+      campaign: "Campanhas (UTM)",
+    };
+    const categories = groupBy(
+      (r) => r.source_category,
+      (r, count) => ({
+        key: r.source_category,
+        label: catLabels[r.source_category] || r.source_category,
+        views: count,
+        percent: pct(count),
+      })
+    );
+
+    const pages = groupBy(
+      (r) => r.path,
+      (r, count) => ({
+        path: r.path,
+        title: r.path,
+        views: count,
+        visitors: count,
+        percent: pct(count),
+      })
+    );
+
+    const devices = groupBy(
+      (r) => r.device_type,
+      (r, count) => ({ name: r.device_type, views: count, percent: pct(count) })
+    );
+
+    const browsers = groupBy(
+      (r) => r.browser,
+      (r, count) => ({ name: r.browser, views: count, percent: pct(count) })
+    );
+
+    const searchVisits = rows.filter((r) => r.source_category === "search").length;
+
+    return jsonResponse({
+      site,
+      period: "live",
+      include_simulated: false,
+      kpis: {
+        pageviews: total,
+        unique_visitors: total,
+        sessions: total,
+        pages_per_session: total > 0 ? 1 : 0,
+        active_now: total,
+        search_visits: searchVisits,
+        search_share: pct(searchVisits),
+        top_country: countries[0] || null,
+        simulated_count: 0,
+        growth: { pageviews: null, visitors: null, searches: null },
+      },
+      timeseries: [
+        { label: "Agora", bucket: "live", pageviews: total, visitors: total, searches: searchVisits },
+      ],
+      countries,
+      sources,
+      categories,
+      search_terms: [],
+      pages,
+      devices,
+      browsers,
+      recent: rows.map((r) => ({
+        path: r.path,
+        source: r.source,
+        category: r.source_category,
+        search_query: "",
+        country_code: r.country_code,
+        country_name: r.country_name,
+        flag: countryCodeToFlag(r.country_code),
+        city: r.city,
+        device: r.device_type,
+        browser: r.browser,
+        is_simulated: false,
+        created_at: r.last_seen_at,
+      })),
+    });
+  }
+
   const periodMsMap = {
     "24h": 24 * 60 * 60 * 1000,
     "7d": 7 * 24 * 60 * 60 * 1000,
@@ -1035,9 +1254,9 @@ async function handleSiteStats(siteId, url, env) {
       : Promise.resolve(null),
 
     env.DB.prepare(
-      `SELECT COUNT(DISTINCT visitor_hash) AS active_now
-      FROM pageviews WHERE site_id = ? AND created_at >= ? ${simClause}`
-    ).bind(siteId, fiveMinAgo).first(),
+      `SELECT COUNT(*) AS active_now
+      FROM live_sessions WHERE site_id = ? AND last_seen_at >= ?`
+    ).bind(siteId, liveCutoff).first(),
 
     env.DB.prepare(
       `SELECT
@@ -1375,9 +1594,12 @@ export default {
       });
     }
 
-    // 2. Coleta de visitas reais (com auto-domínio!)
+    // 2. Coleta de visitas reais (com auto-domínio!) e heartbeat ao vivo
     if (pathname === "/api/collect" && request.method === "POST") {
       return handleCollect(request, env);
+    }
+    if (pathname === "/api/heartbeat" && request.method === "POST") {
+      return handleHeartbeat(request, env);
     }
 
     // 3. Health, Favicon & Manifest PWA
@@ -1459,6 +1681,11 @@ export default {
     const clearSimMatch = pathname.match(/^\/api\/sites\/(\d+)\/simulated$/);
     if (clearSimMatch && request.method === "DELETE") {
       return handleClearSimulated(Number(clearSimMatch[1]), env);
+    }
+
+    const resetMatch = pathname.match(/^\/api\/sites\/(\d+)\/reset$/);
+    if (resetMatch && request.method === "DELETE") {
+      return handleResetSiteData(Number(resetMatch[1]), env);
     }
 
     // 6. Frontend Estático (sem cache preso para atualizar instantaneamente no PC e APK)
