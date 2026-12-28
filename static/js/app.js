@@ -708,12 +708,15 @@ function bindEvents() {
     }
   });
 
-  // Botão Sininho / Notificações
+  // Botão Sininho / Notificações (ao abrir, já zera o contador vermelho automaticamente)
   const bellBtn = document.getElementById("btnOpenNotifications");
   if (bellBtn) {
     bellBtn.addEventListener("click", async () => {
       openModal("modalNotifications");
+      const badge = document.getElementById("bellBadge");
+      if (badge) badge.style.display = "none";
       await loadNotifications(false);
+      apiFetch("/api/notifications/read", { method: "POST" }).catch(() => {});
     });
   }
 
@@ -921,6 +924,19 @@ document.addEventListener("DOMContentLoaded", async () => {
   await loadSites();
   await loadNotifications(false);
   checkWebUpdatePill();
+
+  // No app Android, ao abrir ou voltar para o app, já limpa o número vermelho do sininho
+  if (window.AndroidBridge) {
+    const clearBellInApp = () => {
+      const badge = document.getElementById("bellBadge");
+      if (badge) badge.style.display = "none";
+      apiFetch("/api/notifications/read", { method: "POST" }).catch(() => {});
+    };
+    clearBellInApp();
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") clearBellInApp();
+    });
+  }
 
   // Atualização silenciosa em tempo real a cada 10s
   state.refreshTimer = setInterval(() => {
