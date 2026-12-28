@@ -46,8 +46,8 @@ jobs:
       - name: Publicar Release com Download Direto do APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Meu Analytics Pro (Android APK)
+          tag_name: v1.0.1
+          name: Meu Analytics Pro v1.0.1 (Android APK)
           body: |
             Aplicativo Android oficial do **Meu Analytics Pro**.
             Conectado 24/7 em `https://meu-analytics-pro.praxedes19.workers.dev` — toda atualização feita no painel aparece automaticamente no app sem precisar reinstalar o APK!
