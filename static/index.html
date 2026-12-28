@@ -101,6 +101,11 @@
             <span>Só reais</span>
           </label>
 
+          <button class="btn-bell" id="btnOpenNotifications" title="Notificações e Alertas">
+            🔔
+            <span class="bell-badge" id="bellBadge" style="display:none;">0</span>
+          </button>
+
           <button class="btn-secondary" id="btnOpenInstall" style="display:none;">
             &lt;/&gt; Instalar Tag
           </button>
@@ -392,6 +397,89 @@
       </ul>
       <div class="modal-footer">
         <button type="button" class="btn-primary" data-close="modalApkInfo">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CENTRAL DE NOTIFICAÇÕES -->
+  <div class="modal-backdrop" id="modalNotifications">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>🔔 Central de Notificações</h3>
+        <button class="modal-close" data-close="modalNotifications">✕</button>
+      </div>
+
+      <div class="notif-tabs">
+        <button class="notif-tab active" data-notif-tab="feed">Alertas Recentes</button>
+        <button class="notif-tab" data-notif-tab="settings">Configurar Alertas</button>
+      </div>
+
+      <div id="notifTabFeed">
+        <div class="notif-toolbar">
+          <button class="btn-mini btn-accent" id="btnTestNotification">🔔 Testar Notificação Agora</button>
+          <button class="btn-mini" id="btnMarkAllRead">✓ Marcar todas como lidas</button>
+        </div>
+        <div class="notif-list" id="notificationsList">
+          <div class="empty-mini">Nenhuma notificação ainda.</div>
+        </div>
+      </div>
+
+      <div id="notifTabSettings" style="display:none;">
+        <div class="switch-list">
+          <label class="switch-row">
+            <div>
+              <strong>Ativar notificações</strong>
+              <small>Chave geral para todos os alertas no app e no painel</small>
+            </div>
+            <input type="checkbox" id="cfgEnabled" checked />
+          </label>
+          <label class="switch-row">
+            <div>
+              <strong>Nova visita em tempo real</strong>
+              <small>Avisa quando entra visitante (trava anti-spam de 45s — desligue com 1 toque quando o site crescer)</small>
+            </div>
+            <input type="checkbox" id="cfgNewVisit" checked />
+          </label>
+          <label class="switch-row">
+            <div>
+              <strong>Metas e picos de tráfego</strong>
+              <small>Avisa ao bater 10, 50, 100, 500, 1.000+ visitas no dia ou 10+ online</small>
+            </div>
+            <input type="checkbox" id="cfgMilestones" checked />
+          </label>
+          <label class="switch-row">
+            <div>
+              <strong>Novo domínio detectado</strong>
+              <small>Avisa na hora que um site novo receber a 1ª visita</small>
+            </div>
+            <input type="checkbox" id="cfgNewDomain" checked />
+          </label>
+          <label class="switch-row">
+            <div>
+              <strong>Resumo diário automático (21h)</strong>
+              <small>Relatório diário com visitas, visitantes únicos e principal país</small>
+            </div>
+            <input type="checkbox" id="cfgDailySummary" checked />
+          </label>
+          <label class="switch-row">
+            <div>
+              <strong>Alerta de site parado</strong>
+              <small>Avisa se um site ativo ficar 12h sem nenhuma visita</small>
+            </div>
+            <input type="checkbox" id="cfgDowntime" checked />
+          </label>
+          <label class="switch-row">
+            <div>
+              <strong>Som discreto ao vivo no painel</strong>
+              <small>Toca um aviso sonoro suave quando chegar alerta com o painel aberto</small>
+            </div>
+            <input type="checkbox" id="cfgSound" />
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn-primary" data-close="modalNotifications">Fechar</button>
       </div>
     </div>
   </div>

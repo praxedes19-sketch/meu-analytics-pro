@@ -9,6 +9,8 @@ const state = {
   channelsChart: null,
   worldMap: null,
   refreshTimer: null,
+  lastNotifId: 0,
+  notifSettings: null,
 };
 
 const fmt = new Intl.NumberFormat("pt-BR");
@@ -700,10 +702,180 @@ function bindEvents() {
       });
       showToast("1 visita real registrada com sucesso!");
       await loadSites(state.activeSiteId);
+      await loadNotifications(true);
     } catch (err) {
       showToast(err.message);
     }
   });
+
+  // Botão Sininho / Notificações
+  const bellBtn = document.getElementById("btnOpenNotifications");
+  if (bellBtn) {
+    bellBtn.addEventListener("click", async () => {
+      openModal("modalNotifications");
+      await loadNotifications(false);
+    });
+  }
+
+  document.querySelectorAll(".notif-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      document.querySelectorAll(".notif-tab").forEach((t) => t.classList.remove("active"));
+      tab.classList.add("active");
+      const target = tab.dataset.notifTab;
+      document.getElementById("notifTabFeed").style.display = target === "feed" ? "block" : "none";
+      document.getElementById("notifTabSettings").style.display = target === "settings" ? "block" : "none";
+    });
+  });
+
+  const markReadBtn = document.getElementById("btnMarkAllRead");
+  if (markReadBtn) {
+    markReadBtn.addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/notifications/read", { method: "POST" });
+        await loadNotifications(false);
+        showToast("Notificações marcadas como lidas.");
+      } catch {}
+    });
+  }
+
+  const testNotifBtn = document.getElementById("btnTestNotification");
+  if (testNotifBtn) {
+    testNotifBtn.addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/notifications/test", { method: "POST" });
+        if (window.AndroidBridge && window.AndroidBridge.showNotification) {
+          window.AndroidBridge.showNotification(
+            "🔔 Teste Meu Analytics Pro",
+            "Suas notificações nativas estão funcionando perfeitamente!",
+            res.id || Date.now()
+          );
+        }
+        await loadNotifications(false);
+        showToast("Notificação de teste enviada!");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  const cfgMap = [
+    ["cfgEnabled", "enabled"],
+    ["cfgNewVisit", "notify_new_visit"],
+    ["cfgMilestones", "notify_milestones"],
+    ["cfgNewDomain", "notify_new_domain"],
+    ["cfgDailySummary", "notify_daily_summary"],
+    ["cfgDowntime", "notify_downtime"],
+    ["cfgSound", "sound_enabled"],
+  ];
+  cfgMap.forEach(([elId, key]) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.addEventListener("change", async () => {
+      try {
+        const res = await apiFetch("/api/notifications/settings", {
+          method: "PUT",
+          body: JSON.stringify({ [key]: el.checked }),
+        });
+        state.notifSettings = res.settings;
+        showToast("Configuração de alertas salva!");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  });
+}
+
+// ----------------------------- Notificações --------------------------------
+
+function playSubtleChime() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.24);
+  } catch {}
+}
+
+async function loadNotifications(triggerPush = true) {
+  try {
+    const data = await apiFetch("/api/notifications");
+    const badge = document.getElementById("bellBadge");
+    if (badge) {
+      if (data.unread_count > 0) {
+        badge.textContent = data.unread_count > 99 ? "99+" : String(data.unread_count);
+        badge.style.display = "inline-flex";
+      } else {
+        badge.style.display = "none";
+      }
+    }
+
+    if (data.settings) {
+      state.notifSettings = data.settings;
+      const setChk = (id, v) => {
+        const el = document.getElementById(id);
+        if (el) el.checked = Boolean(v);
+      };
+      setChk("cfgEnabled", data.settings.enabled);
+      setChk("cfgNewVisit", data.settings.notify_new_visit);
+      setChk("cfgMilestones", data.settings.notify_milestones);
+      setChk("cfgNewDomain", data.settings.notify_new_domain);
+      setChk("cfgDailySummary", data.settings.notify_daily_summary);
+      setChk("cfgDowntime", data.settings.notify_downtime);
+      setChk("cfgSound", data.settings.sound_enabled);
+    }
+
+    const items = data.items || [];
+    const listEl = document.getElementById("notificationsList");
+    if (listEl) {
+      if (!items.length) {
+        listEl.innerHTML = `<div class="empty-mini">Nenhuma notificação ainda.</div>`;
+      } else {
+        listEl.innerHTML = items
+          .map(
+            (n) => `
+            <div class="notif-item ${n.is_read ? "" : "unread"}">
+              <div class="feed-top">
+                <span class="notif-item-title">${escapeHtml(n.title)}</span>
+                <span class="muted" style="font-size:11px; flex-shrink:0;">${timeAgo(n.created_at)}</span>
+              </div>
+              <div class="notif-item-body">${escapeHtml(n.body)}</div>
+            </div>
+          `
+          )
+          .join("");
+      }
+    }
+
+    // Dispara push nativo no Android (e som opcional) para alertas novos
+    if (items.length) {
+      const newestId = items[0].id;
+      if (state.lastNotifId > 0 && newestId > state.lastNotifId && triggerPush) {
+        const newItems = items.filter((i) => i.id > state.lastNotifId).reverse();
+        newItems.forEach((n) => {
+          if (window.AndroidBridge && window.AndroidBridge.showNotification) {
+            window.AndroidBridge.showNotification(n.title, n.body, n.id);
+          }
+        });
+        if (state.notifSettings && state.notifSettings.sound_enabled) {
+          playSubtleChime();
+        }
+      }
+      state.lastNotifId = Math.max(state.lastNotifId, newestId);
+      if (window.AndroidBridge && window.AndroidBridge.syncLastNotificationId) {
+        window.AndroidBridge.syncLastNotificationId(state.lastNotifId);
+      }
+    }
+  } catch {}
 }
 
 // ----------------------------- Inicialização -------------------------------
@@ -719,11 +891,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   bindEvents();
   await loadSites();
+  await loadNotifications(false);
 
   // Atualização silenciosa em tempo real a cada 10s
   state.refreshTimer = setInterval(() => {
-    if (state.activeSiteId && document.visibilityState === "visible") {
-      loadStats().catch(() => {});
+    if (document.visibilityState === "visible") {
+      if (state.activeSiteId) loadStats().catch(() => {});
+      loadNotifications(true).catch(() => {});
     }
   }, 10000);
 });

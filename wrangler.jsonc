@@ -20,5 +20,8 @@
       "database_name": "meu-analytics-db",
       "database_id": "332118be-2098-4f5d-96fa-78780ea0e3c4"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": ["0 * * * *"]
+  }
 }

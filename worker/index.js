@@ -10,7 +10,7 @@
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
 };
 
@@ -336,6 +336,7 @@ async function handleCollect(request, env) {
     domain = normalizeDomain(originHdr);
   }
 
+  let isNewDomain = false;
   if (!site && domain) {
     site = await env.DB.prepare("SELECT * FROM sites WHERE domain = ?")
       .bind(domain)
@@ -346,11 +347,12 @@ async function handleCollect(request, env) {
       const newKey = generateSiteKey();
       const nowIso = utcNowIso();
       const autoName = prettifyDomainName(domain);
-      await env.DB.prepare(
+      const ins = await env.DB.prepare(
         "INSERT OR IGNORE INTO sites (name, domain, site_key, created_at) VALUES (?, ?, ?, ?)"
       )
         .bind(autoName, domain, newKey, nowIso)
         .run();
+      if (ins.meta.changes > 0) isNewDomain = true;
 
       site = await env.DB.prepare("SELECT * FROM sites WHERE domain = ?")
         .bind(domain)
@@ -419,12 +421,329 @@ async function handleCollect(request, env) {
     )
     .run();
 
+  // Dispara alertas inteligentes conforme configurações do usuário
+  try {
+    await triggerVisitNotifications(env, {
+      site,
+      isNewDomain,
+      countryCode,
+      countryName,
+      city,
+      source,
+      path,
+      nowIso,
+    });
+  } catch {}
+
   return jsonResponse({
     ok: true,
     domain: site.domain,
     country: countryCode,
     recorded_at: nowIso,
   });
+}
+
+// ----------------------------- Notificações --------------------------------
+
+async function getNotificationSettings(env) {
+  const row = await env.DB.prepare(
+    "SELECT * FROM notification_settings WHERE id = 1"
+  ).first();
+  if (row) {
+    return {
+      enabled: Boolean(row.enabled),
+      notify_new_visit: Boolean(row.notify_new_visit),
+      notify_new_domain: Boolean(row.notify_new_domain),
+      notify_milestones: Boolean(row.notify_milestones),
+      notify_daily_summary: Boolean(row.notify_daily_summary),
+      notify_downtime: Boolean(row.notify_downtime),
+      sound_enabled: Boolean(row.sound_enabled),
+      daily_hour_brt: Number(row.daily_hour_brt ?? 21),
+    };
+  }
+  return {
+    enabled: true,
+    notify_new_visit: true,
+    notify_new_domain: true,
+    notify_milestones: true,
+    notify_daily_summary: true,
+    notify_downtime: true,
+    sound_enabled: false,
+    daily_hour_brt: 21,
+  };
+}
+
+async function createNotification(env, { siteId = null, type, title, body, nowIso = null }) {
+  const ts = nowIso || utcNowIso();
+  const res = await env.DB.prepare(
+    "INSERT INTO notifications (site_id, type, title, body, is_read, created_at) VALUES (?, ?, ?, ?, 0, ?)"
+  )
+    .bind(siteId, type, title, body, ts)
+    .run();
+  return res.meta.last_row_id;
+}
+
+async function triggerVisitNotifications(env, ctx) {
+  const settings = await getNotificationSettings(env);
+  if (!settings.enabled) return;
+
+  const { site, isNewDomain, countryCode, countryName, city, source, path, nowIso } = ctx;
+  const flag = countryCodeToFlag(countryCode);
+
+  // 1. Novo domínio detectado automaticamente
+  if (isNewDomain && settings.notify_new_domain) {
+    await createNotification(env, {
+      siteId: site.id,
+      type: "new_domain",
+      title: `🌐 Novo domínio conectado: ${site.domain}`,
+      body: `Primeira visita recebida de ${flag} ${countryName}${city ? ` (${city})` : ""} via ${source}.`,
+      nowIso,
+    });
+  }
+
+  // 2. Metas diárias (10, 50, 100, 250, 500, 1000, 2500, 5000) + Pico online
+  if (settings.notify_milestones) {
+    const todayPrefix = nowIso.slice(0, 10);
+    const countRow = await env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM pageviews WHERE site_id = ? AND is_simulated = 0 AND created_at >= ?"
+    )
+      .bind(site.id, `${todayPrefix}T00:00:00Z`)
+      .first();
+    const todayCount = Number(countRow?.cnt || 0);
+    const milestones = [10, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+    if (milestones.includes(todayCount)) {
+      await createNotification(env, {
+        siteId: site.id,
+        type: "milestone",
+        title: `🎉 ${site.domain} bateu ${todayCount} visitas hoje!`,
+        body: `Seu site atingiu a marca de ${todayCount} visualizações reais hoje.`,
+        nowIso,
+      });
+    }
+
+    // Pico online nos últimos 5 min (avisa a cada 15 min no máximo)
+    const fiveMinAgo = utcNowIso(new Date(Date.now() - 5 * 60 * 1000));
+    const onlineRow = await env.DB.prepare(
+      "SELECT COUNT(DISTINCT visitor_hash) AS cnt FROM pageviews WHERE site_id = ? AND is_simulated = 0 AND created_at >= ?"
+    )
+      .bind(site.id, fiveMinAgo)
+      .first();
+    const online = Number(onlineRow?.cnt || 0);
+    if (online >= 10) {
+      const fifteenMinAgo = utcNowIso(new Date(Date.now() - 15 * 60 * 1000));
+      const recentSpike = await env.DB.prepare(
+        "SELECT id FROM notifications WHERE site_id = ? AND type = 'spike' AND created_at >= ? LIMIT 1"
+      )
+        .bind(site.id, fifteenMinAgo)
+        .first();
+      if (!recentSpike) {
+        await createNotification(env, {
+          siteId: site.id,
+          type: "spike",
+          title: `🔥 Pico em ${site.domain}: ${online} online agora!`,
+          body: `Movimento alto em tempo real no seu site.`,
+          nowIso,
+        });
+      }
+    }
+  }
+
+  // 3. Alerta a cada nova visita (com trava anti-spam de 45s por site)
+  if (settings.notify_new_visit && !isNewDomain) {
+    const cooldownAgo = utcNowIso(new Date(Date.now() - 45 * 1000));
+    const recentVisitNotif = await env.DB.prepare(
+      "SELECT id FROM notifications WHERE site_id = ? AND type = 'new_visit' AND created_at >= ? LIMIT 1"
+    )
+      .bind(site.id, cooldownAgo)
+      .first();
+    if (!recentVisitNotif) {
+      await createNotification(env, {
+        siteId: site.id,
+        type: "new_visit",
+        title: `${flag} Nova visita em ${site.domain}`,
+        body: `${countryName}${city ? ` • ${city}` : ""} • ${source} • ${path}`,
+        nowIso,
+      });
+    }
+  }
+}
+
+async function handleGetNotifications(env) {
+  const [listRes, unreadRow, settings] = await Promise.all([
+    env.DB.prepare(
+      "SELECT * FROM notifications ORDER BY id DESC LIMIT 40"
+    ).all(),
+    env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM notifications WHERE is_read = 0"
+    ).first(),
+    getNotificationSettings(env),
+  ]);
+  return jsonResponse({
+    items: listRes.results || [],
+    unread_count: Number(unreadRow?.cnt || 0),
+    settings,
+  });
+}
+
+async function handlePendingNotifications(url, env) {
+  const afterId = Math.max(0, parseInt(url.searchParams.get("after_id") || "0", 10) || 0);
+  const settings = await getNotificationSettings(env);
+  if (!settings.enabled) {
+    return jsonResponse({ items: [], latest_id: afterId });
+  }
+  const { results } = await env.DB.prepare(
+    "SELECT id, type, title, body, created_at FROM notifications WHERE id > ? ORDER BY id ASC LIMIT 10"
+  )
+    .bind(afterId)
+    .all();
+  const items = results || [];
+  const latestId = items.length ? items[items.length - 1].id : afterId;
+  return jsonResponse({ items, latest_id: latestId });
+}
+
+async function handleMarkNotificationsRead(env) {
+  await env.DB.prepare("UPDATE notifications SET is_read = 1 WHERE is_read = 0").run();
+  return jsonResponse({ ok: true });
+}
+
+async function handleUpdateNotificationSettings(request, env) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ detail: "JSON inválido." }, 400);
+  }
+  const current = await getNotificationSettings(env);
+  const next = {
+    enabled: body.enabled !== undefined ? (body.enabled ? 1 : 0) : (current.enabled ? 1 : 0),
+    notify_new_visit: body.notify_new_visit !== undefined ? (body.notify_new_visit ? 1 : 0) : (current.notify_new_visit ? 1 : 0),
+    notify_new_domain: body.notify_new_domain !== undefined ? (body.notify_new_domain ? 1 : 0) : (current.notify_new_domain ? 1 : 0),
+    notify_milestones: body.notify_milestones !== undefined ? (body.notify_milestones ? 1 : 0) : (current.notify_milestones ? 1 : 0),
+    notify_daily_summary: body.notify_daily_summary !== undefined ? (body.notify_daily_summary ? 1 : 0) : (current.notify_daily_summary ? 1 : 0),
+    notify_downtime: body.notify_downtime !== undefined ? (body.notify_downtime ? 1 : 0) : (current.notify_downtime ? 1 : 0),
+    sound_enabled: body.sound_enabled !== undefined ? (body.sound_enabled ? 1 : 0) : (current.sound_enabled ? 1 : 0),
+    daily_hour_brt: body.daily_hour_brt !== undefined ? Math.min(23, Math.max(0, parseInt(body.daily_hour_brt, 10) || 21)) : current.daily_hour_brt,
+  };
+  await env.DB.prepare(
+    `INSERT INTO notification_settings (
+      id, enabled, notify_new_visit, notify_new_domain, notify_milestones,
+      notify_daily_summary, notify_downtime, sound_enabled, daily_hour_brt, updated_at
+    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      enabled=excluded.enabled,
+      notify_new_visit=excluded.notify_new_visit,
+      notify_new_domain=excluded.notify_new_domain,
+      notify_milestones=excluded.notify_milestones,
+      notify_daily_summary=excluded.notify_daily_summary,
+      notify_downtime=excluded.notify_downtime,
+      sound_enabled=excluded.sound_enabled,
+      daily_hour_brt=excluded.daily_hour_brt,
+      updated_at=excluded.updated_at`
+  )
+    .bind(
+      next.enabled,
+      next.notify_new_visit,
+      next.notify_new_domain,
+      next.notify_milestones,
+      next.notify_daily_summary,
+      next.notify_downtime,
+      next.sound_enabled,
+      next.daily_hour_brt,
+      utcNowIso()
+    )
+    .run();
+
+  return jsonResponse({ ok: true, settings: await getNotificationSettings(env) });
+}
+
+async function handleTestNotification(env) {
+  const id = await createNotification(env, {
+    type: "test",
+    title: "🔔 Teste Meu Analytics Pro",
+    body: "Suas notificações nativas estão funcionando perfeitamente!",
+  });
+  return jsonResponse({ ok: true, id });
+}
+
+async function runScheduledChecks(env) {
+  const settings = await getNotificationSettings(env);
+  if (!settings.enabled) return;
+
+  const now = new Date();
+  const nowIso = utcNowIso(now);
+  // Hora atual em Brasília (UTC-3)
+  const brtHour = (now.getUTCHours() + 21) % 24;
+
+  // 1. Resumo Diário Automático no horário configurado (padrão 21h BRT)
+  if (settings.notify_daily_summary && brtHour === settings.daily_hour_brt) {
+    const dayAgo = utcNowIso(new Date(Date.now() - 24 * 60 * 60 * 1000));
+    const recentSummary = await env.DB.prepare(
+      "SELECT id FROM notifications WHERE type = 'daily_summary' AND created_at >= ? LIMIT 1"
+    )
+      .bind(utcNowIso(new Date(Date.now() - 20 * 60 * 60 * 1000)))
+      .first();
+
+    if (!recentSummary) {
+      const statsRow = await env.DB.prepare(
+        `SELECT COUNT(*) AS views, COUNT(DISTINCT visitor_hash) AS visitors
+         FROM pageviews WHERE is_simulated = 0 AND created_at >= ?`
+      )
+        .bind(dayAgo)
+        .first();
+      const topCountry = await env.DB.prepare(
+        `SELECT country_code, country_name, COUNT(*) AS cnt
+         FROM pageviews WHERE is_simulated = 0 AND created_at >= ?
+         GROUP BY country_code, country_name ORDER BY cnt DESC LIMIT 1`
+      )
+        .bind(dayAgo)
+        .first();
+
+      const views = Number(statsRow?.views || 0);
+      const visitors = Number(statsRow?.visitors || 0);
+      const countryPart = topCountry
+        ? ` • Top: ${countryCodeToFlag(topCountry.country_code)} ${topCountry.country_name}`
+        : "";
+      await createNotification(env, {
+        type: "daily_summary",
+        title: `📊 Resumo do Dia: ${views} visualizações`,
+        body: `${visitors} visitantes únicos nas últimas 24h${countryPart}.`,
+        nowIso,
+      });
+    }
+  }
+
+  // 2. Alerta de site parado (tinha visitas nos últimos 7d, mas 0 nas últimas 12h)
+  if (settings.notify_downtime) {
+    const twelveHoursAgo = utcNowIso(new Date(Date.now() - 12 * 60 * 60 * 1000));
+    const sevenDaysAgo = utcNowIso(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
+    const { results: sites } = await env.DB.prepare(
+      `SELECT s.id, s.domain,
+        (SELECT COUNT(*) FROM pageviews p WHERE p.site_id = s.id AND p.is_simulated = 0 AND p.created_at >= ?) AS views_7d,
+        (SELECT COUNT(*) FROM pageviews p WHERE p.site_id = s.id AND p.is_simulated = 0 AND p.created_at >= ?) AS views_12h
+       FROM sites s`
+    )
+      .bind(sevenDaysAgo, twelveHoursAgo)
+      .all();
+
+    for (const s of sites || []) {
+      if (Number(s.views_7d) >= 5 && Number(s.views_12h) === 0) {
+        const alreadyAlerted = await env.DB.prepare(
+          "SELECT id FROM notifications WHERE site_id = ? AND type = 'downtime' AND created_at >= ? LIMIT 1"
+        )
+          .bind(s.id, twelveHoursAgo)
+          .first();
+        if (!alreadyAlerted) {
+          await createNotification(env, {
+            siteId: s.id,
+            type: "downtime",
+            title: `⚠️ Sem visitas há 12h em ${s.domain}`,
+            body: `Verifique se o site ou a tag de rastreamento está online.`,
+            nowIso,
+          });
+        }
+      }
+    }
+  }
 }
 
 async function handleListSites(env) {
@@ -953,7 +1272,24 @@ export default {
       });
     }
 
-    // 4. API de Sites e Estatísticas
+    // 4. API de Notificações
+    if (pathname === "/api/notifications" && request.method === "GET") {
+      return handleGetNotifications(env);
+    }
+    if (pathname === "/api/notifications/pending" && request.method === "GET") {
+      return handlePendingNotifications(url, env);
+    }
+    if (pathname === "/api/notifications/read" && request.method === "POST") {
+      return handleMarkNotificationsRead(env);
+    }
+    if (pathname === "/api/notifications/settings" && request.method === "PUT") {
+      return handleUpdateNotificationSettings(request, env);
+    }
+    if (pathname === "/api/notifications/test" && request.method === "POST") {
+      return handleTestNotification(env);
+    }
+
+    // 5. API de Sites e Estatísticas
     if (pathname === "/api/sites") {
       if (request.method === "GET") return handleListSites(env);
       if (request.method === "POST") return handleCreateSite(request, env);
@@ -990,5 +1326,9 @@ export default {
     }
 
     return jsonResponse({ detail: "Rota não encontrada." }, 404);
+  },
+
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(runScheduledChecks(env));
   },
 };

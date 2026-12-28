@@ -30,12 +30,33 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Preparar assinatura fixa (se configurada)
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android-app/app/release.keystore
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Compilar APK Android
         working-directory: android-app
-        run: gradle assembleDebug --no-daemon
-
-      - name: Preparar arquivo MeuAnalyticsPro.apk
-        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk MeuAnalyticsPro.apk
+        env:
+          KEYSTORE_FILE: ${{ steps.sign.outputs.signed == 'true' && 'release.keystore' || '' }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_FILE" ]; then
+            gradle assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../MeuAnalyticsPro.apk
+          else
+            gradle assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../MeuAnalyticsPro.apk
+          fi
 
       - name: Anexar APK como Artifact
         uses: actions/upload-artifact@v4
@@ -46,11 +67,10 @@ jobs:
       - name: Publicar Release com Download Direto do APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
-          name: Meu Analytics Pro v1.0.1 (Android APK)
+          tag_name: v1.1.0
+          name: Meu Analytics Pro v1.1.0 (Push Nativo)
           body: |
-            Aplicativo Android oficial do **Meu Analytics Pro**.
-            Conectado 24/7 em `https://meu-analytics-pro.praxedes19.workers.dev` — toda atualização feita no painel aparece automaticamente no app sem precisar reinstalar o APK!
+            Aplicativo Android oficial do **Meu Analytics Pro** com **Notificações Push Nativas** (metas, picos, novo domínio, resumo diário às 21h, site parado e nova visita configurável).
           files: MeuAnalyticsPro.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
