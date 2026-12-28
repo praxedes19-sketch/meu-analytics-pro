@@ -507,6 +507,7 @@ function renderWorldMap(countries) {
       backgroundColor: "transparent",
       zoomButtons: false,
       zoomOnScroll: false,
+      draggable: false,
       regionStyle: {
         initial: {
           fill: "#1e293b",

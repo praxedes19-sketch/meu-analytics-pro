@@ -701,6 +701,12 @@ body {
   overflow: hidden;
   background: rgba(7, 11, 20, 0.55);
   border: 1px solid rgba(148, 163, 184, 0.08);
+  touch-action: pan-y !important;
+}
+
+.world-map-box .jvm-container,
+.world-map-box svg {
+  touch-action: pan-y !important;
 }
 
 /* Listas ranqueadas */
