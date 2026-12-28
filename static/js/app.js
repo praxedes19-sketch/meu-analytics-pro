@@ -127,10 +127,24 @@ async function loadStats() {
 
 function renderSidebarSites() {
   const container = document.getElementById("siteList");
+  const tabsBar = document.getElementById("domainTabsBar");
+
   if (!state.sites.length) {
     container.innerHTML = `<div class="empty-mini">Nenhum domínio ainda</div>`;
+    if (tabsBar) tabsBar.style.display = "none";
     return;
   }
+
+  const selectSite = (siteId) => {
+    state.activeSiteId = Number(siteId);
+    localStorage.setItem("ma_active_site_id", String(state.activeSiteId));
+    state.lastTrafficKey = "";
+    state.lastChannelsKey = "";
+    state.lastMapKey = "";
+    renderSidebarSites();
+    loadStats();
+    document.getElementById("sidebar").classList.remove("open");
+  };
 
   container.innerHTML = state.sites
     .map((site) => {
@@ -150,17 +164,27 @@ function renderSidebarSites() {
     .join("");
 
   container.querySelectorAll(".site-item").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.activeSiteId = Number(btn.dataset.siteId);
-      localStorage.setItem("ma_active_site_id", String(state.activeSiteId));
-      state.lastTrafficKey = "";
-      state.lastChannelsKey = "";
-      state.lastMapKey = "";
-      renderSidebarSites();
-      loadStats();
-      document.getElementById("sidebar").classList.remove("open");
-    });
+    btn.addEventListener("click", () => selectSite(btn.dataset.siteId));
   });
+
+  if (tabsBar) {
+    tabsBar.style.display = "flex";
+    tabsBar.innerHTML = state.sites
+      .map((site) => {
+        const active = site.id === state.activeSiteId ? "active" : "";
+        return `
+          <button class="domain-tab-pill ${active}" data-site-id="${site.id}">
+            <span>🌐 ${escapeHtml(site.domain)}</span>
+            <span class="domain-tab-count">${fmt.format(site.total_views)}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    tabsBar.querySelectorAll(".domain-tab-pill").forEach((btn) => {
+      btn.addEventListener("click", () => selectSite(btn.dataset.siteId));
+    });
+  }
 }
 
 function renderDashboard(data) {
