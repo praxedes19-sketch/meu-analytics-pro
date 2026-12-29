@@ -288,8 +288,13 @@ function renderDashboard(data) {
   if (todayEl) {
     todayEl.style.display = "inline-flex";
     const todayCount = Number(kpis.visits_today || 0);
-    document.getElementById("visitsTodayCount").textContent =
-      `${fmt.format(todayCount)} ${todayCount === 1 ? "visita" : "visitas"}`;
+    const todayDate = new Intl.DateTimeFormat("pt-BR", {
+      timeZone: "America/Sao_Paulo",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    }).format(new Date());
+    todayEl.innerHTML = `📅 Hoje (${todayDate}): <strong>${fmt.format(todayCount)} ${todayCount === 1 ? "visita" : "visitas"}</strong>`;
   }
 
   // KPIs
