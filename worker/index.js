@@ -1114,6 +1114,17 @@ async function handleSiteStats(siteId, url, env) {
 
   const nowMs = Date.now();
   const liveCutoff = utcNowIso(new Date(nowMs - 75 * 1000));
+  const brtDayStr = new Date(nowMs - 3 * 3600 * 1000).toISOString().slice(0, 10);
+  const todayStartUtc = `${brtDayStr}T03:00:00Z`;
+  const siteWhere = isAll ? "1=1" : "site_id = ?";
+  const baseParams = isAll ? [] : [siteId];
+
+  const todayRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS visits_today FROM pageviews WHERE ${siteWhere} AND is_simulated = 0 AND created_at >= ?`
+  )
+    .bind(...baseParams, todayStartUtc)
+    .first();
+  const visitsToday = Number(todayRow?.visits_today || 0);
 
   // MODO AO VIVO: exibe somente quem está conectado no site AGORA (some assim que sai)
   if (period === "live") {
@@ -1221,6 +1232,7 @@ async function handleSiteStats(siteId, url, env) {
         sessions: total,
         pages_per_session: total > 0 ? 1 : 0,
         active_now: total,
+        visits_today: visitsToday,
         search_visits: searchVisits,
         search_share: pct(searchVisits),
         top_country: countries[0] || null,
@@ -1262,8 +1274,6 @@ async function handleSiteStats(siteId, url, env) {
   };
   const deltaMs = periodMsMap[period] || null;
   const simClause = includeSimulated ? "" : "AND is_simulated = 0";
-  const siteWhere = isAll ? "1=1" : "site_id = ?";
-  const baseParams = isAll ? [] : [siteId];
 
   let timeFilter = "";
   let params = [...baseParams];
@@ -1474,6 +1484,7 @@ async function handleSiteStats(siteId, url, env) {
       sessions,
       pages_per_session: pagesPerSession,
       active_now: Number(activeRow?.active_now || 0),
+      visits_today: visitsToday,
       search_visits: searchVisits,
       search_share: searchShare,
       top_country: countries[0] || null,

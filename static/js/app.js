@@ -124,6 +124,8 @@ async function loadSites(selectId = null) {
     document.getElementById("headerSiteName").textContent = "Nenhum site cadastrado";
     document.getElementById("headerSiteDomain").style.display = "none";
     document.getElementById("liveBadge").style.display = "none";
+    const todayEl = document.getElementById("todayBadge");
+    if (todayEl) todayEl.style.display = "none";
     const resetEl = document.getElementById("btnResetCurrentSite");
     if (resetEl) resetEl.style.display = "none";
     return;
@@ -281,6 +283,14 @@ function renderDashboard(data) {
   const liveEl = document.getElementById("liveBadge");
   liveEl.style.display = "inline-flex";
   document.getElementById("activeNowCount").textContent = fmt.format(kpis.active_now);
+
+  const todayEl = document.getElementById("todayBadge");
+  if (todayEl) {
+    todayEl.style.display = "inline-flex";
+    const todayCount = Number(kpis.visits_today || 0);
+    document.getElementById("visitsTodayCount").textContent =
+      `${fmt.format(todayCount)} ${todayCount === 1 ? "visita" : "visitas"}`;
+  }
 
   // KPIs
   document.getElementById("kpiPageviews").textContent = fmt.format(kpis.pageviews);

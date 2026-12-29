@@ -362,6 +362,18 @@ body {
   color: #6ee7b7;
 }
 
+.today-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(99, 102, 241, 0.38);
+  color: #c7d2fe;
+}
+
 .topbar-subtitle {
   font-size: 13px;
   color: var(--text-muted);
