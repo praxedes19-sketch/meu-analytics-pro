@@ -619,6 +619,7 @@ function renderTrafficChart(timeseries) {
   const pageviews = timeseries.map((t) => t.pageviews);
   const visitors = timeseries.map((t) => t.visitors);
   const searches = timeseries.map((t) => t.searches);
+  const socials = timeseries.map((t) => t.socials || 0);
 
   if (state.trafficChart) {
     state.trafficChart.destroy();
@@ -660,12 +661,24 @@ function renderTrafficChart(timeseries) {
           pointHoverRadius: 5,
         },
         {
-          label: "Buscas Orgânicas",
+          label: "Buscas (Google/Bing)",
           data: searches,
           borderColor: "#10b981",
           backgroundColor: "transparent",
           borderWidth: 2,
           borderDash: [5, 4],
+          fill: false,
+          tension: 0.36,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+        },
+        {
+          label: "Redes Sociais",
+          data: socials,
+          borderColor: "#ec4899",
+          backgroundColor: "transparent",
+          borderWidth: 2,
+          borderDash: [3, 3],
           fill: false,
           tension: 0.36,
           pointRadius: 0,
@@ -761,8 +774,58 @@ function renderChannelsChart(categories) {
     ? categories.map((c) => colorMap[c.key] || "#94a3b8")
     : ["rgba(148,163,184,0.15)"];
 
+  const totalViews = hasData ? values.reduce((a, b) => a + b, 0) : 0;
+  const shortLabelMap = {
+    search: "Buscas",
+    direct: "Direto",
+    social: "Social",
+    referral: "Sites",
+    campaign: "UTM",
+  };
+
+  // Plugin inline leve para desenhar o nome + % diretamente em cima do gráfico de rosca
+  const sliceLabelsPlugin = {
+    id: "sliceLabelsPlugin",
+    afterDatasetsDraw(chart) {
+      const { ctx: c, chartArea } = chart;
+      if (!chartArea) return;
+      const cx = (chartArea.left + chartArea.right) / 2;
+      const cy = (chartArea.top + chartArea.bottom) / 2;
+
+      c.save();
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+
+      // Total no centro da rosca
+      c.fillStyle = "#f1f5f9";
+      c.font = "800 18px Inter, sans-serif";
+      c.fillText(fmt.format(totalViews), cx, cy - 7);
+      c.fillStyle = "#94a3b8";
+      c.font = "600 10.5px Inter, sans-serif";
+      c.fillText(totalViews === 1 ? "acesso" : "acessos", cx, cy + 10);
+
+      if (hasData && totalViews > 0) {
+        const meta = chart.getDatasetMeta(0);
+        meta.data.forEach((arc, idx) => {
+          const cat = categories[idx];
+          if (!cat || cat.percent < 5) return;
+          const midAngle = (arc.startAngle + arc.endAngle) / 2;
+          const r = (arc.innerRadius + arc.outerRadius) / 2;
+          const x = arc.x + Math.cos(midAngle) * r;
+          const y = arc.y + Math.sin(midAngle) * r;
+          const shortName = shortLabelMap[cat.key] || cat.label;
+          c.fillStyle = "#ffffff";
+          c.font = "700 10px Inter, sans-serif";
+          c.fillText(`${shortName} ${Math.round(cat.percent)}%`, x, y);
+        });
+      }
+      c.restore();
+    },
+  };
+
   state.channelsChart = new Chart(ctx, {
     type: "doughnut",
+    plugins: [sliceLabelsPlugin],
     data: {
       labels,
       datasets: [
@@ -778,7 +841,7 @@ function renderChannelsChart(categories) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      cutout: "66%",
+      cutout: "56%",
       plugins: {
         legend: { display: false },
         tooltip: {

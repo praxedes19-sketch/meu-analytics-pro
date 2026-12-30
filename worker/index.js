@@ -1277,6 +1277,7 @@ async function handleSiteStats(siteId, url, env) {
     );
 
     const searchVisits = rows.filter((r) => r.source_category === "search").length;
+    const socialVisits = rows.filter((r) => r.source_category === "social").length;
 
     return jsonResponse({
       site,
@@ -1296,7 +1297,7 @@ async function handleSiteStats(siteId, url, env) {
         growth: { pageviews: null, visitors: null, searches: null },
       },
       timeseries: [
-        { label: "Agora", bucket: "live", pageviews: total, visitors: total, searches: searchVisits },
+        { label: "Agora", bucket: "live", pageviews: total, visitors: total, searches: searchVisits, socials: socialVisits },
       ],
       countries,
       sources,
@@ -1406,7 +1407,8 @@ async function handleSiteStats(siteId, url, env) {
         ${bucketExpr} AS bucket,
         COUNT(*) AS pageviews,
         COUNT(DISTINCT visitor_hash) AS visitors,
-        SUM(CASE WHEN source_category = 'search' THEN 1 ELSE 0 END) AS searches
+        SUM(CASE WHEN source_category = 'search' THEN 1 ELSE 0 END) AS searches,
+        SUM(CASE WHEN source_category = 'social' THEN 1 ELSE 0 END) AS socials
       FROM pageviews WHERE ${siteWhere} ${timeFilter} ${simClause}
       GROUP BY bucket ORDER BY bucket ASC`
     ).bind(...params).all(),
@@ -1498,6 +1500,7 @@ async function handleSiteStats(siteId, url, env) {
         pageviews: Number(r?.pageviews || 0),
         visitors: Number(r?.visitors || 0),
         searches: Number(r?.searches || 0),
+        socials: Number(r?.socials || 0),
       });
     }
   } else if (period === "24h") {
@@ -1511,6 +1514,7 @@ async function handleSiteStats(siteId, url, env) {
         pageviews: Number(r?.pageviews || 0),
         visitors: Number(r?.visitors || 0),
         searches: Number(r?.searches || 0),
+        socials: Number(r?.socials || 0),
       });
     }
   } else if (deltaMs) {
@@ -1525,6 +1529,7 @@ async function handleSiteStats(siteId, url, env) {
         pageviews: Number(r?.pageviews || 0),
         visitors: Number(r?.visitors || 0),
         searches: Number(r?.searches || 0),
+        socials: Number(r?.socials || 0),
       });
     }
   } else {
@@ -1535,6 +1540,7 @@ async function handleSiteStats(siteId, url, env) {
         pageviews: Number(r.pageviews || 0),
         visitors: Number(r.visitors || 0),
         searches: Number(r.searches || 0),
+        socials: Number(r.socials || 0),
       });
     }
   }
