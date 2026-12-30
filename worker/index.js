@@ -613,7 +613,6 @@ async function sendFcmPushToAll(env, title, body, notifId) {
             body: JSON.stringify({
               message: {
                 token,
-                notification: { title, body },
                 data: {
                   title: String(title || ""),
                   body: String(body || ""),
@@ -621,10 +620,6 @@ async function sendFcmPushToAll(env, title, body, notifId) {
                 },
                 android: {
                   priority: "HIGH",
-                  notification: {
-                    channel_id: "meu_analytics_alerts",
-                    sound: "default",
-                  },
                 },
               },
             }),
@@ -811,17 +806,15 @@ async function handleGetNotifications(env) {
 
 async function handlePendingNotifications(url, env) {
   const afterId = Math.max(0, parseInt(url.searchParams.get("after_id") || "0", 10) || 0);
-  // 0. Limpeza automática de sessões antigas (> 1h) para manter o banco D1 sempre leve
-  try {
-    const oneHourAgo = utcNowIso(new Date(Date.now() - 60 * 60 * 1000));
-    await env.DB.prepare("DELETE FROM live_sessions WHERE last_seen_at < ?")
-      .bind(oneHourAgo)
-      .run();
-  } catch {}
-
   const settings = await getNotificationSettings(env);
   if (!settings.enabled) {
     return jsonResponse({ items: [], latest_id: afterId });
+  }
+  // Se já existe token FCM registrado, o Firebase já entrega tudo em tempo real — evita duplicação pelo WorkManager
+  const fcmRow = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM fcm_tokens").first();
+  if (Number(fcmRow?.cnt || 0) > 0) {
+    const latestRow = await env.DB.prepare("SELECT COALESCE(MAX(id), 0) AS max_id FROM notifications").first();
+    return jsonResponse({ items: [], latest_id: Math.max(afterId, Number(latestRow?.max_id || 0)) });
   }
   const { results } = await env.DB.prepare(
     "SELECT id, type, title, body, created_at FROM notifications WHERE id > ? ORDER BY id ASC LIMIT 10"
