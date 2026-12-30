@@ -966,14 +966,7 @@ function bindEvents() {
   if (testNotifBtn) {
     testNotifBtn.addEventListener("click", async () => {
       try {
-        const res = await apiFetch("/api/notifications/test", { method: "POST" });
-        if (window.AndroidBridge && window.AndroidBridge.showNotification) {
-          window.AndroidBridge.showNotification(
-            "🔔 Teste Meu Analytics Pro",
-            "Suas notificações nativas estão funcionando perfeitamente!",
-            res.id || Date.now()
-          );
-        }
+        await apiFetch("/api/notifications/test", { method: "POST" });
         await loadNotifications(false);
         showToast("Notificação de teste enviada!");
       } catch (err) {
@@ -1080,16 +1073,10 @@ async function loadNotifications(triggerPush = true) {
       }
     }
 
-    // Dispara push nativo no Android (e som opcional) para alertas novos
+    // Som opcional no painel quando chegar alerta novo (o push nativo já é entregue 1 única vez pelo Firebase FCM)
     if (items.length) {
       const newestId = items[0].id;
       if (state.lastNotifId > 0 && newestId > state.lastNotifId && triggerPush) {
-        const newItems = items.filter((i) => i.id > state.lastNotifId).reverse();
-        newItems.forEach((n) => {
-          if (window.AndroidBridge && window.AndroidBridge.showNotification) {
-            window.AndroidBridge.showNotification(n.title, n.body, n.id);
-          }
-        });
         if (state.notifSettings && state.notifSettings.sound_enabled) {
           playSubtleChime();
         }
