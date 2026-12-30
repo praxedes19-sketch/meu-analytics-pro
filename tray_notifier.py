@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import urllib.request
+import winreg
 from pathlib import Path
 
 from PIL import Image
@@ -26,10 +27,25 @@ DATA_DIR = BASE_DIR / "data"
 ICON_PNG = BASE_DIR / "static" / "icon-192.png"
 DESKTOP_APP = BASE_DIR / "desktop_app.py"
 API_URL = "https://meu-analytics-pro.praxedes19.workers.dev/api/notifications"
+APP_USER_MODEL_ID = "Praxedes.MeuAnalyticsPro"
 POLL_INTERVAL_SEC = 15
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
+shell32 = ctypes.windll.shell32
+
+
+def _register_windows_app_identity() -> None:
+    """Registra nome e ícone 'Meu Analytics Pro' nas notificações nativas do Windows 10/11."""
+    try:
+        key_path = rf"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}"
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as k:
+            winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "Meu Analytics Pro")
+            if ICON_PNG.exists():
+                winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, str(ICON_PNG))
+        shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except Exception:
+        pass
 kernel32.CreateMutexW.restype = wt.HANDLE
 kernel32.CreateMutexW.argtypes = [wt.LPVOID, wt.BOOL, wt.LPCWSTR]
 _MUTEX_HANDLE = None
@@ -131,6 +147,7 @@ def _poll_loop(icon: pystray.Icon, stop_event: threading.Event) -> None:
 
 
 def main() -> None:
+    _register_windows_app_identity()
     if not _acquire_single_instance():
         return
 
