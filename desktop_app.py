@@ -167,7 +167,27 @@ def _save_state(state: dict) -> None:
         pass
 
 
+def _ensure_tray_notifier() -> None:
+    """Garante que o monitor da bandeja do Windows (perto do relógio) esteja rodando."""
+    tray_script = BASE_DIR / "tray_notifier.py"
+    pyw = BASE_DIR / ".venv" / "Scripts" / "pythonw.exe"
+    if not tray_script.exists() or not pyw.exists():
+        return
+    try:
+        DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen(
+            [str(pyw), str(tray_script)],
+            cwd=str(BASE_DIR),
+            creationflags=DETACHED,
+            close_fds=True,
+        )
+    except Exception:
+        pass
+
+
 def main() -> None:
+    _ensure_tray_notifier()
+
     # Se já estiver aberto, apenas traz para frente / restaura
     existing = _find_app_window()
     if existing:
