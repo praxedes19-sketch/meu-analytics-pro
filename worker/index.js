@@ -30,18 +30,24 @@ const COUNTRY_NAMES_PT = {
 
 const SEARCH_ENGINES = [
   ["google.", "Google"],
+  ["googlequicksearchbox", "Google (App)"],
   ["bing.com", "Bing"],
   ["duckduckgo.com", "DuckDuckGo"],
   ["yahoo.", "Yahoo"],
   ["yandex.", "Yandex"],
   ["ecosia.org", "Ecosia"],
   ["brave.com", "Brave Search"],
+  ["qwant.com", "Qwant"],
+  ["startpage.com", "Startpage"],
   ["baidu.com", "Baidu"],
 ];
 
 const SOCIAL_NETWORKS = [
   ["instagram.com", "Instagram"],
+  ["com.instagram", "Instagram"],
   ["facebook.com", "Facebook"],
+  ["fb.com", "Facebook"],
+  ["com.facebook", "Facebook"],
   ["t.co", "X (Twitter)"],
   ["twitter.com", "X (Twitter)"],
   ["x.com", "X (Twitter)"],
@@ -50,9 +56,15 @@ const SOCIAL_NETWORKS = [
   ["tiktok.com", "TikTok"],
   ["linkedin.com", "LinkedIn"],
   ["pinterest.", "Pinterest"],
+  ["pin.it", "Pinterest"],
+  ["com.pinterest", "Pinterest"],
   ["reddit.com", "Reddit"],
+  ["threads.net", "Threads"],
+  ["bsky.app", "Bluesky"],
   ["whatsapp.com", "WhatsApp"],
+  ["com.whatsapp", "WhatsApp"],
   ["t.me", "Telegram"],
+  ["telegram.", "Telegram"],
 ];
 
 const SEARCH_QUERY_PARAMS = ["q", "s", "search", "query", "keyword", "term", "p", "busca"];
@@ -232,7 +244,7 @@ function parseSourceAndSearch(pageUrl, referrer, siteDomain) {
     if (["google", "bing", "seo", "organic"].includes(low)) {
       return { source: cap, category: "search", searchQuery };
     }
-    if (["instagram", "facebook", "tiktok", "youtube", "whatsapp", "twitter"].includes(low)) {
+    if (["instagram", "facebook", "tiktok", "youtube", "whatsapp", "twitter", "x", "pinterest", "telegram", "reddit", "threads"].includes(low)) {
       return { source: cap, category: "social", searchQuery };
     }
     return { source: cap, category: "campaign", searchQuery };

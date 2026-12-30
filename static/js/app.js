@@ -349,6 +349,38 @@ function renderDashboard(data) {
   renderWorldMap(data.countries);
   renderChannelsChart(data.categories);
 
+function sourceIconFor(source, category) {
+  const s = String(source || "").toLowerCase();
+  if (s.includes("google")) return "🔍";
+  if (s.includes("bing") || s.includes("duck") || s.includes("yahoo")) return "🔎";
+  if (s.includes("pinterest")) return "📌";
+  if (s.includes("instagram")) return "📸";
+  if (s.includes("youtube")) return "▶️";
+  if (s.includes("facebook")) return "📘";
+  if (s.includes("tiktok")) return "🎵";
+  if (s.includes("whatsapp")) return "💬";
+  if (s.includes("telegram")) return "✈️";
+  if (s.includes("twitter") || s.startsWith("x ")) return "𝕏";
+  if (s.includes("reddit")) return "👽";
+  if (category === "search") return "🔍";
+  if (category === "social") return "📣";
+  if (category === "direct") return "⚡";
+  if (category === "campaign") return "🎯";
+  return "🔗";
+}
+
+function sourceCatBadgeHtml(category) {
+  const map = {
+    search: ["Busca Orgânica", "src-cat-search"],
+    social: ["Rede Social", "src-cat-social"],
+    direct: ["Direto", "src-cat-direct"],
+    referral: ["Referência", "src-cat-referral"],
+    campaign: ["Campanha", "src-cat-campaign"],
+  };
+  const [text, cls] = map[category] || ["Outro", "src-cat-direct"];
+  return `<span class="src-cat-tag ${cls}">${text}</span>`;
+}
+
   // Listas
   renderRankList(
     "countriesList",
@@ -375,8 +407,9 @@ function renderDashboard(data) {
   renderRankList(
     "sourcesList",
     data.sources.map((s) => ({
-      icon: s.category === "search" ? "🔍" : s.category === "social" ? "📣" : s.category === "direct" ? "⚡" : "🔗",
+      icon: sourceIconFor(s.source, s.category),
       label: s.source,
+      badgeHtml: sourceCatBadgeHtml(s.category),
       value: s.views,
       percent: s.percent,
     })),
@@ -439,6 +472,7 @@ function renderRankList(containerId, items, emptyText) {
             <div class="rank-label">
               <span>${item.icon}</span>
               <span class="truncate" title="${escapeHtml(item.label)}">${escapeHtml(item.label)}</span>
+              ${item.badgeHtml || ""}
             </div>
             <div class="rank-value">
               <span>${fmt.format(item.value)}</span>
@@ -688,6 +722,38 @@ function renderChannelsChart(categories) {
     campaign: "#ec4899",
   };
 
+  // Legenda fixa detalhada com todas as cores e o que cada canal representa
+  const legendEl = document.getElementById("channelsLegend");
+  if (legendEl) {
+    const catByKey = new Map((categories || []).map((c) => [c.key, c]));
+    const catalog = [
+      { key: "search", name: "Buscas Orgânicas", hint: "Google, Bing, DuckDuckGo, Yahoo" },
+      { key: "social", name: "Redes Sociais", hint: "Pinterest, Instagram, YouTube, Facebook, TikTok" },
+      { key: "direct", name: "Acesso Direto", hint: "Link direto, favoritos ou app" },
+      { key: "referral", name: "Referências", hint: "Outros sites e diretórios" },
+      { key: "campaign", name: "Campanhas (UTM)", hint: "Links divulgados com ?utm_source=" },
+    ];
+    legendEl.innerHTML = catalog
+      .map((item) => {
+        const found = catByKey.get(item.key);
+        const views = found ? Number(found.views || 0) : 0;
+        const pct = found ? found.percent : 0;
+        return `
+          <div class="ch-leg-row">
+            <div class="ch-leg-left">
+              <span class="ch-leg-dot" style="background:${colorMap[item.key]}"></span>
+              <div>
+                <span class="ch-leg-name">${item.name}</span>
+                <span class="ch-leg-hint">${item.hint}</span>
+              </div>
+            </div>
+            <span class="ch-leg-val">${fmt.format(views)} <span class="rank-pct">(${pct}%)</span></span>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
   const hasData = categories && categories.length > 0;
   const labels = hasData ? categories.map((c) => c.label) : ["Sem dados"];
   const values = hasData ? categories.map((c) => c.views) : [1];
@@ -714,10 +780,7 @@ function renderChannelsChart(categories) {
       maintainAspectRatio: false,
       cutout: "66%",
       plugins: {
-        legend: {
-          position: "bottom",
-          labels: { color: "#cbd5e1", boxWidth: 10, padding: 14, font: { size: 11.5 } },
-        },
+        legend: { display: false },
         tooltip: {
           enabled: hasData,
           backgroundColor: "#0f172a",
