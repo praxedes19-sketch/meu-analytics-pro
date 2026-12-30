@@ -79,9 +79,9 @@
                 <span class="dot-live"></span>
                 <strong id="activeNowCount">0</strong> online agora
               </span>
-              <span class="today-badge" id="todayBadge" style="display:none;">
-                📅 Hoje: <strong id="visitsTodayCount">0</strong>
-              </span>
+              <button type="button" class="today-badge" id="todayBadge" style="display:none;" title="Abrir calendário completo de visitas por dia">
+                📅 Hoje: <strong id="visitsTodayCount">0</strong> ▾
+              </button>
             </div>
             <p class="topbar-subtitle" id="topbarSubtitle">
               Monitore visitas reais, volume de buscas e países em tempo real.
@@ -330,6 +330,32 @@
           <button type="submit" class="btn-primary">Cadastrar Domínio</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CALENDÁRIO COMPLETO DE VISITAS POR DIA -->
+  <div class="modal-backdrop" id="modalCalendar">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>📅 Calendário de Visitas</h3>
+        <button class="modal-close" data-close="modalCalendar">✕</button>
+      </div>
+      <div class="cal-nav">
+        <button type="button" class="btn-mini" id="btnCalPrev">◀ Anterior</button>
+        <div class="cal-month-title">
+          <strong id="calMonthLabel">Dezembro 2026</strong>
+          <small id="calMonthTotal">0 visitas no mês</small>
+        </div>
+        <button type="button" class="btn-mini" id="btnCalNext">Próximo ▶</button>
+      </div>
+      <div class="cal-weekdays">
+        <span>Dom</span><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span>
+      </div>
+      <div class="cal-grid" id="calGrid"></div>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button type="button" class="btn-secondary" id="btnCalToday">Voltar para Hoje / Ao Vivo</button>
+        <button type="button" class="btn-primary" data-close="modalCalendar">Fechar</button>
+      </div>
     </div>
   </div>
 

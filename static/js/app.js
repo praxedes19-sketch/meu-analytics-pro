@@ -15,6 +15,9 @@ const state = {
   lastChannelsKey: "",
   lastMapKey: "",
   isTouching: false,
+  selectedDate: null,
+  calYear: new Date().getFullYear(),
+  calMonth: new Date().getMonth() + 1,
 };
 
 const fmt = new Intl.NumberFormat("pt-BR");
@@ -159,7 +162,8 @@ async function loadSites(selectId = null) {
 
 async function loadStats() {
   if (state.activeSiteId === null || state.activeSiteId === undefined) return;
-  const url = `/api/sites/${state.activeSiteId}/stats?period=${state.period}&include_simulated=${state.includeSimulated}`;
+  const dateQs = state.selectedDate ? `&date=${encodeURIComponent(state.selectedDate)}` : "";
+  const url = `/api/sites/${state.activeSiteId}/stats?period=${state.period}&include_simulated=${state.includeSimulated}${dateQs}`;
   const data = await apiFetch(url);
   renderDashboard(data);
 }
@@ -295,14 +299,22 @@ function renderDashboard(data) {
   const todayEl = document.getElementById("todayBadge");
   if (todayEl) {
     todayEl.style.display = "inline-flex";
-    const todayCount = Number(kpis.visits_today || 0);
-    const todayDate = new Intl.DateTimeFormat("pt-BR", {
-      timeZone: "America/Sao_Paulo",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    }).format(new Date());
-    todayEl.innerHTML = `📅 Hoje (${todayDate}): <strong>${fmt.format(todayCount)} ${todayCount === 1 ? "visita" : "visitas"}</strong>`;
+    if (data.selected_date) {
+      const [yy, mm, dd] = data.selected_date.split("-");
+      const dayViews = Number(kpis.pageviews || 0);
+      todayEl.classList.add("date-active");
+      todayEl.innerHTML = `📅 Dia ${dd}/${mm}/${yy}: <strong>${fmt.format(dayViews)} ${dayViews === 1 ? "visita" : "visitas"}</strong> ▾`;
+    } else {
+      const todayCount = Number(kpis.visits_today || 0);
+      const todayDate = new Intl.DateTimeFormat("pt-BR", {
+        timeZone: "America/Sao_Paulo",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      }).format(new Date());
+      todayEl.classList.remove("date-active");
+      todayEl.innerHTML = `📅 Hoje (${todayDate}): <strong>${fmt.format(todayCount)} ${todayCount === 1 ? "visita" : "visitas"}</strong> ▾`;
+    }
   }
 
   // KPIs
@@ -885,11 +897,66 @@ function bindEvents() {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".period-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
+      state.selectedDate = null;
       state.period = btn.dataset.period;
       localStorage.setItem("ma_period", state.period);
+      state.lastTrafficKey = "";
+      state.lastChannelsKey = "";
+      state.lastMapKey = "";
       loadStats();
     });
   });
+
+  // Calendário completo de visitas por dia
+  const todayBadgeBtn = document.getElementById("todayBadge");
+  if (todayBadgeBtn) {
+    todayBadgeBtn.addEventListener("click", async () => {
+      if (state.selectedDate) {
+        const [y, m] = state.selectedDate.split("-").map(Number);
+        state.calYear = y;
+        state.calMonth = m;
+      } else {
+        const brtNow = new Date(Date.now() - 3 * 3600 * 1000);
+        state.calYear = brtNow.getUTCFullYear();
+        state.calMonth = brtNow.getUTCMonth() + 1;
+      }
+      openModal("modalCalendar");
+      await renderCalendarMonth();
+    });
+  }
+
+  const prevCalBtn = document.getElementById("btnCalPrev");
+  if (prevCalBtn) {
+    prevCalBtn.addEventListener("click", async () => {
+      state.calMonth -= 1;
+      if (state.calMonth < 1) { state.calMonth = 12; state.calYear -= 1; }
+      await renderCalendarMonth();
+    });
+  }
+
+  const nextCalBtn = document.getElementById("btnCalNext");
+  if (nextCalBtn) {
+    nextCalBtn.addEventListener("click", async () => {
+      state.calMonth += 1;
+      if (state.calMonth > 12) { state.calMonth = 1; state.calYear += 1; }
+      await renderCalendarMonth();
+    });
+  }
+
+  const calTodayBtn = document.getElementById("btnCalToday");
+  if (calTodayBtn) {
+    calTodayBtn.addEventListener("click", async () => {
+      state.selectedDate = null;
+      closeModal("modalCalendar");
+      const matchBtn = document.querySelector(`.period-btn[data-period="${state.period}"]`);
+      document.querySelectorAll(".period-btn").forEach((b) => b.classList.remove("active"));
+      if (matchBtn) matchBtn.classList.add("active");
+      state.lastTrafficKey = "";
+      state.lastChannelsKey = "";
+      state.lastMapKey = "";
+      await loadStats();
+    });
+  }
 
   // Cadastrar site
   document.getElementById("formAddSite").addEventListener("submit", async (e) => {
@@ -1019,6 +1086,71 @@ function bindEvents() {
       }
     });
   });
+}
+
+// ----------------------------- Calendário Mensal ---------------------------
+
+async function renderCalendarMonth() {
+  const grid = document.getElementById("calGrid");
+  const labelEl = document.getElementById("calMonthLabel");
+  const totalEl = document.getElementById("calMonthTotal");
+  if (!grid || state.activeSiteId === null || state.activeSiteId === undefined) return;
+
+  const monthStr = `${state.calYear}-${String(state.calMonth).padStart(2, "0")}`;
+  const monthName = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(
+    new Date(state.calYear, state.calMonth - 1, 15)
+  );
+  labelEl.textContent = monthName;
+  totalEl.textContent = "Carregando...";
+  grid.innerHTML = `<div class="empty-mini" style="grid-column:1/-1;">Carregando dias...</div>`;
+
+  try {
+    const data = await apiFetch(`/api/sites/${state.activeSiteId}/calendar?month=${monthStr}`);
+    const daysData = data.days || {};
+    totalEl.textContent = `${fmt.format(data.total_month || 0)} visitas no mês`;
+
+    const firstWeekday = new Date(state.calYear, state.calMonth - 1, 1).getDay(); // 0=Dom
+    const daysInMonth = new Date(state.calYear, state.calMonth, 0).getDate();
+    const todayBrt = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+
+    let html = "";
+    for (let i = 0; i < firstWeekday; i++) {
+      html += `<div class="cal-day empty"></div>`;
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${monthStr}-${String(d).padStart(2, "0")}`;
+      const info = daysData[iso];
+      const views = info ? Number(info.views || 0) : 0;
+      const cls = [
+        "cal-day",
+        views > 0 ? "has-views" : "",
+        iso === todayBrt ? "is-today" : "",
+        iso === state.selectedDate ? "is-selected" : "",
+      ].filter(Boolean).join(" ");
+
+      html += `
+        <button type="button" class="${cls}" data-cal-date="${iso}">
+          <span class="cal-day-num">${d}</span>
+          ${views > 0 ? `<span class="cal-day-count">${fmt.format(views)}</span>` : `<span class="cal-day-zero">—</span>`}
+        </button>
+      `;
+    }
+    grid.innerHTML = html;
+
+    grid.querySelectorAll("[data-cal-date]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        state.selectedDate = btn.dataset.calDate;
+        document.querySelectorAll(".period-btn").forEach((b) => b.classList.remove("active"));
+        closeModal("modalCalendar");
+        state.lastTrafficKey = "";
+        state.lastChannelsKey = "";
+        state.lastMapKey = "";
+        await loadStats();
+      });
+    });
+  } catch (err) {
+    grid.innerHTML = `<div class="empty-mini" style="grid-column:1/-1;">Erro ao carregar calendário.</div>`;
+  }
 }
 
 // ----------------------------- Notificações --------------------------------

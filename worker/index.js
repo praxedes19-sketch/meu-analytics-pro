@@ -1089,8 +1089,59 @@ async function handleDeleteSite(siteId, env) {
   return jsonResponse({ ok: true });
 }
 
+async function handleSiteCalendar(siteId, url, env) {
+  const isAll = siteId === 0;
+  const nowBrt = new Date(Date.now() - 3 * 3600 * 1000);
+  const defaultMonth = nowBrt.toISOString().slice(0, 7); // YYYY-MM
+  const monthParam = (url.searchParams.get("month") || defaultMonth).trim();
+  if (!/^\d{4}-\d{2}$/.test(monthParam)) {
+    return jsonResponse({ detail: "Mês inválido (use YYYY-MM)." }, 400);
+  }
+
+  const [yStr, mStr] = monthParam.split("-");
+  const year = Number(yStr);
+  const month = Number(mStr); // 1..12
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const startUtc = `${monthParam}-01T03:00:00Z`;
+  const endUtc = `${String(nextYear).padStart(4, "0")}-${String(nextMonth).padStart(2, "0")}-01T03:00:00Z`;
+
+  const siteWhere = isAll ? "1=1" : "site_id = ?";
+  const params = isAll ? [startUtc, endUtc] : [siteId, startUtc, endUtc];
+
+  // Agrupa por dia no horário de Brasília (subtraindo 3 horas do UTC)
+  const { results } = await env.DB.prepare(
+    `SELECT
+      substr(datetime(created_at, '-3 hours'), 1, 10) AS day,
+      COUNT(*) AS views,
+      COUNT(DISTINCT visitor_hash) AS visitors
+    FROM pageviews
+    WHERE ${siteWhere} AND is_simulated = 0 AND created_at >= ? AND created_at < ?
+    GROUP BY day
+    ORDER BY day ASC`
+  )
+    .bind(...params)
+    .all();
+
+  const days = {};
+  let totalMonth = 0;
+  for (const r of results || []) {
+    const v = Number(r.views || 0);
+    days[r.day] = { views: v, visitors: Number(r.visitors || 0) };
+    totalMonth += v;
+  }
+
+  return jsonResponse({
+    month: monthParam,
+    days,
+    total_month: totalMonth,
+  });
+}
+
 async function handleSiteStats(siteId, url, env) {
   const period = url.searchParams.get("period") || "30d";
+  const dateParam = (url.searchParams.get("date") || "").trim();
+  const isCustomDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam);
   const includeSimParam = url.searchParams.get("include_simulated");
   const includeSimulated = includeSimParam !== "false";
   const isAll = siteId === 0;
@@ -1120,7 +1171,7 @@ async function handleSiteStats(siteId, url, env) {
   const visitsToday = Number(todayRow?.visits_today || 0);
 
   // MODO AO VIVO: exibe somente quem está conectado no site AGORA (some assim que sai)
-  if (period === "live") {
+  if (period === "live" && !isCustomDate) {
     const liveQuery = isAll
       ? env.DB.prepare(
           `SELECT l.*, s.domain AS site_domain
@@ -1271,16 +1322,31 @@ async function handleSiteStats(siteId, url, env) {
   let timeFilter = "";
   let params = [...baseParams];
   let startIso = null;
+  let endIso = null;
   let prevStartIso = null;
 
-  if (deltaMs) {
+  if (isCustomDate) {
+    // Dia específico no horário de Brasília (00:00 BRT = 03:00 UTC até 03:00 UTC do dia seguinte)
+    const dObj = new Date(`${dateParam}T03:00:00Z`);
+    const nextObj = new Date(dObj.getTime() + 24 * 3600 * 1000);
+    const prevObj = new Date(dObj.getTime() - 24 * 3600 * 1000);
+    startIso = utcNowIso(dObj);
+    endIso = utcNowIso(nextObj);
+    prevStartIso = utcNowIso(prevObj);
+    timeFilter = "AND created_at >= ? AND created_at < ?";
+    params = [...baseParams, startIso, endIso];
+  } else if (deltaMs) {
     startIso = utcNowIso(new Date(nowMs - deltaMs));
     prevStartIso = utcNowIso(new Date(nowMs - deltaMs * 2));
     timeFilter = "AND created_at >= ?";
     params = [...baseParams, startIso];
   }
 
-  const bucketExpr = period === "24h" ? "substr(created_at, 1, 13)" : "substr(created_at, 1, 10)";
+  const bucketExpr = isCustomDate
+    ? "substr(datetime(created_at, '-3 hours'), 1, 13)"
+    : period === "24h"
+      ? "substr(created_at, 1, 13)"
+      : "substr(created_at, 1, 10)";
 
   // Executa todas as consultas em paralelo no D1 para resposta ultra-rápida
   const [
@@ -1307,7 +1373,7 @@ async function handleSiteStats(siteId, url, env) {
       FROM pageviews WHERE ${siteWhere} ${timeFilter} ${simClause}`
     ).bind(...params).first(),
 
-    deltaMs
+    (isCustomDate || deltaMs)
       ? env.DB.prepare(
           `SELECT
             COUNT(*) AS pageviews,
@@ -1361,7 +1427,7 @@ async function handleSiteStats(siteId, url, env) {
       ? env.DB.prepare(
           `SELECT (s.domain || p.path) AS path, MAX(p.title) AS title, COUNT(*) AS views, COUNT(DISTINCT p.visitor_hash) AS visitors
           FROM pageviews p LEFT JOIN sites s ON s.id = p.site_id
-          WHERE 1=1 ${timeFilter.replace("created_at", "p.created_at")} ${simClause.replace("is_simulated", "p.is_simulated")}
+          WHERE 1=1 ${timeFilter.replaceAll("created_at", "p.created_at")} ${simClause.replaceAll("is_simulated", "p.is_simulated")}
           GROUP BY s.domain, p.path ORDER BY views DESC LIMIT 15`
         ).bind(...params).all()
       : env.DB.prepare(
@@ -1387,15 +1453,15 @@ async function handleSiteStats(siteId, url, env) {
           `SELECT (s.domain || p.path) AS path, p.source, p.source_category, p.search_query, p.country_code, p.country_name,
             p.city, p.device_type, p.browser, p.is_simulated, p.created_at
           FROM pageviews p LEFT JOIN sites s ON s.id = p.site_id
-          WHERE 1=1 ${simClause.replace("is_simulated", "p.is_simulated")}
+          WHERE 1=1 ${isCustomDate ? timeFilter.replaceAll("created_at", "p.created_at") : ""} ${simClause.replaceAll("is_simulated", "p.is_simulated")}
           ORDER BY p.created_at DESC LIMIT 20`
-        ).all()
+        ).bind(...(isCustomDate ? [startIso, endIso] : [])).all()
       : env.DB.prepare(
           `SELECT path, source, source_category, search_query, country_code, country_name,
             city, device_type, browser, is_simulated, created_at
-          FROM pageviews WHERE site_id = ? ${simClause}
+          FROM pageviews WHERE site_id = ? ${isCustomDate ? timeFilter : ""} ${simClause}
           ORDER BY created_at DESC LIMIT 20`
-        ).bind(siteId).all(),
+        ).bind(...(isCustomDate ? [siteId, startIso, endIso] : [siteId])).all(),
   ]);
 
   const pageviews = Number(kpiRow?.pageviews || 0);
@@ -1409,7 +1475,20 @@ async function handleSiteStats(siteId, url, env) {
   // Monta série temporal completa sem buracos
   const tsMap = new Map((tsRes.results || []).map((r) => [r.bucket, r]));
   const timeseries = [];
-  if (period === "24h") {
+  if (isCustomDate) {
+    for (let h = 0; h < 24; h++) {
+      const hh = String(h).padStart(2, "0");
+      const key = `${dateParam} ${hh}`;
+      const r = tsMap.get(key);
+      timeseries.push({
+        label: `${hh}h`,
+        bucket: key,
+        pageviews: Number(r?.pageviews || 0),
+        visitors: Number(r?.visitors || 0),
+        searches: Number(r?.searches || 0),
+      });
+    }
+  } else if (period === "24h") {
     for (let h = 23; h >= 0; h--) {
       const dt = new Date(nowMs - h * 3600 * 1000);
       const key = dt.toISOString().slice(0, 13);
@@ -1469,7 +1548,8 @@ async function handleSiteStats(siteId, url, env) {
 
   return jsonResponse({
     site,
-    period,
+    period: isCustomDate ? "date" : period,
+    selected_date: isCustomDate ? dateParam : null,
     include_simulated: includeSimulated,
     kpis: {
       pageviews,
@@ -1752,6 +1832,11 @@ export default {
     const statsMatch = pathname.match(/^\/api\/sites\/(\d+)\/stats$/);
     if (statsMatch && request.method === "GET") {
       return handleSiteStats(Number(statsMatch[1]), url, env);
+    }
+
+    const calMatch = pathname.match(/^\/api\/sites\/(\d+)\/calendar$/);
+    if (calMatch && request.method === "GET") {
+      return handleSiteCalendar(Number(calMatch[1]), url, env);
     }
 
     const simMatch = pathname.match(/^\/api\/sites\/(\d+)\/simulate$/);
