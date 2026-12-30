@@ -929,6 +929,15 @@ function bindEvents() {
     });
   }
 
+  // No PC (Windows), pede permissão de notificação nativa no 1º clique do usuário
+  if (!window.AndroidBridge && "Notification" in window && Notification.permission === "default") {
+    const askOnce = () => {
+      Notification.requestPermission().catch(() => {});
+      document.removeEventListener("click", askOnce);
+    };
+    document.addEventListener("click", askOnce, { once: true });
+  }
+
   // Botão Sininho / Notificações (ao abrir, já zera o contador vermelho automaticamente)
   const bellBtn = document.getElementById("btnOpenNotifications");
   if (bellBtn) {
@@ -966,7 +975,17 @@ function bindEvents() {
   if (testNotifBtn) {
     testNotifBtn.addEventListener("click", async () => {
       try {
+        if (!window.AndroidBridge && "Notification" in window && Notification.permission === "default") {
+          await Notification.requestPermission().catch(() => {});
+        }
         await apiFetch("/api/notifications/test", { method: "POST" });
+        if (!window.AndroidBridge && "Notification" in window && Notification.permission === "granted") {
+          const n = new Notification("🔔 Teste Meu Analytics Pro", {
+            body: "Notificações nativas no Windows estão funcionando!",
+            icon: "/static/icon-192.png",
+          });
+          n.onclick = () => { window.focus(); n.close(); };
+        }
         await loadNotifications(false);
         showToast("Notificação de teste enviada!");
       } catch (err) {
@@ -1073,10 +1092,23 @@ async function loadNotifications(triggerPush = true) {
       }
     }
 
-    // Som opcional no painel quando chegar alerta novo (o push nativo já é entregue 1 única vez pelo Firebase FCM)
+    // Som opcional + Notificação nativa do Windows quando chegar alerta novo com o app aberto no PC
     if (items.length) {
       const newestId = items[0].id;
       if (state.lastNotifId > 0 && newestId > state.lastNotifId && triggerPush) {
+        const newItems = items.filter((i) => i.id > state.lastNotifId).reverse();
+        if (!window.AndroidBridge && "Notification" in window && Notification.permission === "granted") {
+          newItems.forEach((n) => {
+            try {
+              const wn = new Notification(n.title, {
+                body: n.body,
+                icon: "/static/icon-192.png",
+                tag: `ma_${n.id}`,
+              });
+              wn.onclick = () => { window.focus(); wn.close(); };
+            } catch {}
+          });
+        }
         if (state.notifSettings && state.notifSettings.sound_enabled) {
           playSubtleChime();
         }
