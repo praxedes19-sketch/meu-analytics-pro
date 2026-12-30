@@ -30,14 +30,18 @@ POLL_INTERVAL_SEC = 15
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
+kernel32.CreateMutexW.restype = wt.HANDLE
+kernel32.CreateMutexW.argtypes = [wt.LPVOID, wt.BOOL, wt.LPCWSTR]
+_MUTEX_HANDLE = None
 
 
 def _acquire_single_instance() -> bool:
     """Garante apenas 1 monitor rodando por vez."""
-    mutex = kernel32.CreateMutexW(None, False, "Local\\MeuAnalyticsProTrayMonitorV1")
+    global _MUTEX_HANDLE
+    _MUTEX_HANDLE = kernel32.CreateMutexW(None, False, "Local\\MeuAnalyticsProTrayMonitorV1")
     last_err = kernel32.GetLastError()
     # ERROR_ALREADY_EXISTS = 183
-    if not mutex or last_err == 183:
+    if not _MUTEX_HANDLE or last_err == 183:
         return False
     return True
 
