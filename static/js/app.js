@@ -271,6 +271,14 @@ function renderSidebarSites() {
   }
 }
 
+function countryFlagHtml(code, fallbackEmoji = "🌐") {
+  const c = String(code || "").toLowerCase();
+  if (/^[a-z]{2}$/.test(c) && c !== "un") {
+    return `<img class="flag-img" src="https://flagcdn.com/24x18/${c}.png" alt="${c.toUpperCase()}" loading="lazy" onerror="this.replaceWith(document.createTextNode('${fallbackEmoji}'))" />`;
+  }
+  return `<span>${fallbackEmoji}</span>`;
+}
+
 function renderDashboard(data) {
   const { site, kpis } = data;
 
@@ -309,7 +317,8 @@ function renderDashboard(data) {
   setTrend("trendSearches", kpis.growth.searches);
 
   if (kpis.top_country) {
-    document.getElementById("kpiTopCountry").textContent = `${kpis.top_country.flag} ${kpis.top_country.name}`;
+    document.getElementById("kpiTopCountry").innerHTML =
+      `<span style="display:inline-flex;align-items:center;gap:8px;">${countryFlagHtml(kpis.top_country.code, kpis.top_country.flag)}<span>${escapeHtml(kpis.top_country.name)}</span></span>`;
     document.getElementById("kpiTopCountrySub").textContent =
       `${fmt.format(kpis.top_country.views)} acessos (${kpis.top_country.percent}%)`;
   } else {
@@ -332,7 +341,7 @@ function renderDashboard(data) {
   renderRankList(
     "countriesList",
     data.countries.map((c) => ({
-      icon: c.flag,
+      icon: countryFlagHtml(c.code, c.flag),
       label: c.name,
       value: c.views,
       percent: c.percent,
@@ -449,7 +458,7 @@ function renderRecentFeed(recent) {
             <span class="muted" style="font-size:11px; flex-shrink:0;">${timeAgo(hit.created_at)}</span>
           </div>
           <div class="feed-meta">
-            <span>${hit.flag} ${escapeHtml(hit.country_name)}${cityPart}</span>
+            <span style="display:inline-flex;align-items:center;gap:5px;">${countryFlagHtml(hit.country_code, hit.flag)} ${escapeHtml(hit.country_name)}${cityPart}</span>
             <span>• ${escapeHtml(hit.source)}</span>
             <span>• ${escapeHtml(hit.device)}</span>
             ${qPart}
@@ -543,7 +552,7 @@ function renderKpiCountryBars(containerId, countries) {
     )
     .join("");
   const legend = top
-    .map((c) => `<span>${c.flag} ${c.percent}%</span>`)
+    .map((c) => `<span style="display:inline-flex;align-items:center;gap:4px;">${countryFlagHtml(c.code, c.flag)} ${c.percent}%</span>`)
     .join("");
 
   el.innerHTML = `

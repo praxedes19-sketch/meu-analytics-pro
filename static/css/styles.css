@@ -843,23 +843,36 @@ body {
 .rank-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  max-height: 310px;
+  gap: 8px;
+  max-height: 330px;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   padding-right: 4px;
 }
 .rank-list.compact {
-  max-height: 150px;
+  max-height: 210px;
 }
 
 .rank-item {
   position: relative;
-  padding: 9px 11px;
+  flex-shrink: 0;
+  min-height: 38px;
+  padding: 9px 12px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.025);
   border: 1px solid rgba(148, 163, 184, 0.08);
   overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.flag-img {
+  width: 20px;
+  height: 15px;
+  border-radius: 3px;
+  object-fit: cover;
+  flex-shrink: 0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
 .rank-bar {
@@ -873,11 +886,13 @@ body {
 .rank-content {
   position: relative;
   z-index: 1;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   font-size: 13px;
+  line-height: 1.3;
 }
 
 .rank-label {
@@ -929,6 +944,7 @@ body {
 }
 
 .feed-item {
+  flex-shrink: 0;
   padding: 9px 11px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.025);
